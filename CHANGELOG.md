@@ -8,6 +8,15 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.3.2] - 2026-12-01
+
+### Changed
+
+- pi **1.6.0**, **1.6.1** and **1.7.0** are verified and recorded in `pi-compat.json`, so sessions on the 1.6 and 1.7
+  lines run without the unverified notice. No extension contract moved: the nightly job ran `npm test` and
+  `npm run smoke` on each, and on 1.7.0 `npm test` (1028 tests) and the packed-package compaction smoke are green
+  again locally. The vendored `@earendil-works/pi-coding-agent` moves 1.5.2 → 1.7.0.
+
 ## [v1.3.1] - 2026-11-10
 
 ### Changed
