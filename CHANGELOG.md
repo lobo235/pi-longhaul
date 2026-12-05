@@ -8,6 +8,16 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.3.3] - 2026-12-05
+
+### Changed
+
+- pi **1.8.0** is verified and recorded in `pi-compat.json`, so sessions on the 1.8 line run without the unverified
+  notice. No extension contract moved: the nightly job ran `npm test` and `npm run smoke` on it, and locally
+  `npm test` (1028 tests), the packed-package compaction smoke and `check-pack` are green. pi 1.8.0's breaking
+  changes do not reach Longhaul (`npm run replay` already passes `sessionDir` to `SessionManager.open`). The vendored
+  `@earendil-works/pi-coding-agent` moves 1.7.0 → 1.8.0.
+
 ## [v1.3.2] - 2026-12-01
 
 ### Changed
