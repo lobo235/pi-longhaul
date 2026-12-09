@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.4.2] - 2026-12-09
+
 ### Fixed
 
 - A Lesson whose `evidence` or `fix` was `"last command"` or `"last error"` was always refused, though the
