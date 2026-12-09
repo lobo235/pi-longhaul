@@ -8,6 +8,21 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.4.0] - 2026-12-09
+
+### Added
+
+- **Lessons**, off by default (`"lessons": {"enabled": true}` in `longhaul.json`). `longhaul_remember` can mark a
+  correction, dead end or decision as a Lesson with `lesson: true`: a rule, a gotcha (`evidence` the failure, `fix`
+  the command that worked) or a procedure, each on evidence code checks. The new kind `obsolete` and a lift that
+  targets `L<n>` mark one that no longer holds, and `supersedes: L<n>` replaces one. Longhaul keeps no Lessons
+  across sessions and makes no call for them: each write goes out on pi's event bus as `longhaul:lesson` (version
+  1, README *Tools*) for an extension to keep, and is recorded on the transcript as a `compaction-state.lesson`
+  entry. A Lesson carrying a credential is refused, and `lessons.perSession` (default 5) caps the writes per
+  session, counting every credential the branch showed, before and after a compaction. Longhaul never sees the
+  Lesson an `obsolete`, `supersedes` or lift names, so the listener decides whether it applies (docs/security.md
+  T2). With Lessons off, the tool's schema and guidance are byte-identical to v1.3.3.
+
 ## [v1.3.3] - 2026-12-05
 
 ### Changed

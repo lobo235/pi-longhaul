@@ -107,6 +107,33 @@ decisions, dead ends), leaving `<redacted>` and the words around it. The value i
 lives can stay.
 _Avoid_: sanitize (one-line.ts: control characters and newlines), redact (the ledger's word for dropping a whole command)
 
+## Lessons
+
+**Lesson**:
+An item from one session that should change how a later session in the same project acts, on a different task: a
+standing project rule the user gave (from a **Correction**), a tool or environment gotcha with its working
+alternative (from a **Dead end**), or the established way to do a recurring thing there (from a **Decision**).
+Never progress, results or an approval. The agent marks one when it writes the item; a pass never infers one. It
+rests on evidence code checks: the user's words, a command's exit code, an error the **Ledger** recorded. Longhaul
+keeps no Lessons across sessions: it hands each one to whatever listens for the **Lesson event**, and only when the
+**Longhaul config** turns Lessons on. A Lesson's id (`L3`) is given by the listener's store, not by Longhaul.
+_Avoid_: memory, fact, note, learning
+
+**Lesson event**:
+The `longhaul:lesson` message on pi's event bus carrying one Lesson write, with its evidence resolved to text and
+where and when it was written (working directory, branch, commit, transcript). Where Lessons are kept, and how a
+later session sees them, is the listener's choice.
+_Avoid_: hook, webhook (Longhaul makes no call for it)
+
+**Supersede**:
+Write a Lesson that names the one it replaces.
+_Avoid_: update, overwrite
+
+**Obsolete**:
+Mark a Lesson as no longer holding: on a command or error that shows it, or, for a rule, on the user's withdrawing
+words (a **Lift** of the Lesson). Never by age.
+_Avoid_: retire (the state's own word for an item pushed out by a cap), expire, delete
+
 ## Configuration
 
 **Agent dir**:

@@ -75,6 +75,9 @@ Longhaul answers each of these:
   with `longhaul_recall`.
 - **Your conversation stays where you sent it.** The summarizer runs on the session's own model unless you
   configure otherwise. No telemetry, ever.
+- **Lessons for later sessions (opt-in).** The agent can mark a rule you gave, a gotcha with its working fix, or
+  the way a recurring task is done as a Lesson, on evidence code checks. Longhaul hands it to an extension of your
+  choice to keep and show to the next session in that project (*Lessons*).
 
 Where pi's own compaction does better is measured too. Its wide summary names more identifiers read from source
 files, and when Longhaul takes over a session pi has already compacted, it keeps fewer of the values pi's
@@ -221,10 +224,51 @@ error (`output C12`, paged). Credential-shaped lines in output are replaced by a
 The two tools add about 4,200 characters to every request (their schemas and their prompt guidelines), roughly
 1,100 tokens depending on the tokenizer.
 
+### Lessons (opt-in)
+
+Off by default. With `"lessons": {"enabled": true}` in `longhaul.json`, `longhaul_remember` can also mark an item as
+a **Lesson**: something a later session in the same project, working on another task, should know. Longhaul keeps no
+Lessons across sessions and calls no service for them. Each Lesson write goes out on pi's event bus as
+`longhaul:lesson`, for an extension of your own to keep (in a wiki, a database or a file) and to show to later
+sessions. Without such a listener, turning Lessons on achieves nothing.
+
+| call | Lesson | evidence code checks |
+|---|---|---|
+| `correction` + `lesson: true` | a rule | the quote, verified against your message |
+| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked |
+| `decision` + `lesson: true` | a procedure | `evidence`: a `C<n>` that worked, or your `u<n>` |
+| `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
+| `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws something |
+
+Any of the first three can add `supersedes: L<n>`. Lesson ids come from the listener's store, and Longhaul never sees
+the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
+change applies. A procedure's or gotcha's sentence is the agent's own, so a listener should show Lessons as notes
+with their evidence, never as rules ([docs/security.md](docs/security.md), T2). A Lesson whose text
+or evidence carries a credential is refused, and a session writes at most `lessons.perSession` (5) of them. With
+Lessons on, the tool's schema and guidance grow by about 1,450 characters. With them off, the model sees exactly
+what a Longhaul without the feature shows. The schema is set when the session starts, so turning Lessons on takes
+effect in the next session.
+
+The event, version 1. Fields that do not apply are absent, and `branch` and `commit` are absent outside a git
+repository with a commit. `text` and `quote` are at most 2,000 characters, and evidence and fix texts are cut to
+4,000. A rule's evidence is the quote; a lift's is everything you typed in the message that withdraws (a skill's text
+left out), so the listener can judge it against the rule it holds.
+
+```json
+{ "v": 1, "action": "record | supersede | obsolete", "type": "rule | gotcha | procedure", "text": "...", "quote": "...",
+  "evidence": [{ "id": "C1", "kind": "command | error | user", "text": "..." }], "fix": { "id": "C2", "text": "..." },
+  "target": "L3", "supersedes": "L2", "cwd": "/path/to/project", "branch": "main", "commit": "<full sha>",
+  "transcriptId": "<pi session id>", "at": "<ISO time>" }
+```
+
+Listen with `pi.events.on("longhaul:lesson", handler)`. Longhaul also records each write on the transcript as a
+`compaction-state.lesson` entry, which is what the per-session cap counts.
+
 ## Configuration
 
 Everything is optional. Configuration lives in `longhaul.json` in pi's agent dir (`~/.pi/agent/longhaul.json`,
-or under `PI_CODING_AGENT_DIR`), is read again at every compaction (no restart needed), and falls back per key:
+or under `PI_CODING_AGENT_DIR`), is read again at every compaction (no restart needed; the one exception is
+turning `lessons` on, which reaches the tool's schema at the next session start), and falls back per key:
 a key that is missing or invalid uses its default. [config.example.json](config.example.json) lists every key
 with its default. There is no project-level configuration, so a repository you open cannot change where your
 conversation is sent.
@@ -296,6 +340,7 @@ With `"strip"` on such an API, the active tool turn is always left whole.
 | `caps` | `hardChars` 13500, … | the rendered state's hard cap and per-section caps; `filesChars` 0 lists only counts, `learnedChars` 0 drops Learned values |
 | `claimPatterns` | `npm test`, `go test`, `pytest`, `cargo test`, `make lint`, … | leading-token patterns that turn a command into a World claim (`last test:`). A list of `{"pattern", "kind"}` with `kind` one of `test`, `build`, `lint`, `custom`. It replaces the defaults rather than adding to them, and one invalid entry discards the whole list in favour of the defaults. |
 | `rememberPerSpan` | 10 | accepted `longhaul_remember` writes per span |
+| `lessons` | `enabled` false, `perSession` 5 | Lessons (*Tools*): on only for `true`; at most `perSession` Lesson writes per session, 1 to 50 |
 | `nearDuplicateThreshold` | 0.8 | word overlap at or above which a new item counts as a duplicate |
 | `narrativePolicy` | `fixableRetries` 1, `maxChunks` 4, `outputTokens` 3000, `timeoutMs` 30 min | how hard the diff call tries: retries per format slip, chunks for a very large span, the answer's output budget, the per-request timeout |
 | `narrativeMode` | `single` | `turns` asks for one section per turn in a continuing conversation, with checks between turns. Opt-in, for models that struggle with one large diff or skip your corrections in it; more calls, not gated by the release tests. Its tuning block, `narrativeTurns`, is experimental and not part of the versioning contract. |
@@ -362,6 +407,10 @@ compaction than one that can.
   These filters work on patterns: a bare token with no key or secret marker near it can still be learned and
   carried. Treat a session's transcript as you would its tool output.
 
+- With Lessons on, a Lesson write leaves the session through the `longhaul:lesson` event, to whatever extension
+  listens: its text and evidence (a command line, an error's text, your words). Longhaul itself still makes no call.
+  A Lesson carrying a credential is refused, not redacted.
+
 The threat model is in [docs/security.md](docs/security.md).
 
 ## pi versions
@@ -415,8 +464,9 @@ Longhaul follows [Semantic Versioning](https://semver.org). The contract is:
 - the environment variables `PI_COMPACTOR`, `PI_COMPACT_STATE_*` and `PI_COMPACTOR_STATE_LOADED`;
 - the `/longhaul-report` command;
 - the tool names `longhaul_remember` and `longhaul_recall` and their parameters;
-- the persisted entries (`compaction-state.event`, `compaction-state.span`, `compaction-state.line`, the compaction details), including
-  that an older transcript can still be resumed;
+- the persisted entries (`compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
+  `compaction-state.lesson`, the compaction details), including that an older transcript can still be resumed;
+- the `longhaul:lesson` event (version 1) and its fields;
 - the log's event types.
 
 Removing or renaming any of these, or changing what it means, is a major version. The rendered state's text,
