@@ -240,6 +240,8 @@ sessions. Without such a listener, turning Lessons on achieves nothing.
 | `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
 | `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws something |
 
+Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command that ran last) and `last error` (the error
+the command that failed last hit) work too; they name a record, which is then checked the same way.
 Any of the first three can add `supersedes: L<n>`. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A procedure's or gotcha's sentence is the agent's own, so a listener should show Lessons as notes

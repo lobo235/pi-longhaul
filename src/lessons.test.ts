@@ -128,6 +128,28 @@ test("\"last command\" is the command that ran last, not the newest id: a re-run
   assert.deepEqual(sent(fake.emitted)[0]?.evidence, [{ id: "C1", kind: "command", text: "npm ci" }]);
 });
 
+test("\"last error\" is the error the last command hit, not the newest id: an error seen again keeps its first id", async () => {
+  const fake = fakePi({ exec: gitOnMain });
+  registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
+  const tool = fake.tools.find((candidate) => candidate.name === "longhaul_remember")!;
+  const branch = chain([
+    userEntry("m1", "Fix the install on this host"),
+    assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "look", [{ name: "bash", arguments: { command: "cat missing.lock" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "cat: missing.lock: No such file or directory\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a4", "fixed", [{ name: "bash", arguments: { command: "npm ci --legacy-peer-deps" } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "added 12 packages", false),
+  ]);
+  const { ctx } = fakeCtx({ branch, cwd: "/work/example" });
+  // The working command ran last, so "last error" is the failure just before it: EUSAGE again, which kept E1.
+  const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last error", fix: "last command", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: gotcha/);
+  assert.deepEqual(sent(fake.emitted)[0]?.evidence, [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }]);
+});
+
 test("kind obsolete marks a Lesson that stopped holding, on the command or error that shows it; nothing enters the session state", async () => {
   const { tool, ctx, emitted, entries } = setup();
   const result = await exec(tool, { kind: "obsolete", target: "L3", evidence: "C2", text: "plain npm ci works again on the new lock" }, ctx);

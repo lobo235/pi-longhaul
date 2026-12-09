@@ -66,20 +66,23 @@ const cut = (text: string) => (text.length > EVIDENCE_TEXT_MAX ? `${text.slice(0
 
 const exited = (record: CommandRecord, ok: boolean) => typeof record.lastExitCode === "number" && (record.lastExitCode === 0) === ok;
 
+/** The record that ran last: an id is issued at a command's first run, so a later re-run keeps an older id. */
+const ranLast = (records: CommandRecord[]) =>
+  records.reduce<CommandRecord | undefined>((best, record) => (!best || (record.lastRanAt ?? "") >= (best.lastRanAt ?? "") ? record : best), undefined);
+const highestId = (records: ErrorRecord[]) =>
+  records.reduce<ErrorRecord | undefined>((best, record) => (!best || Number(record.id.slice(1)) > Number(best.id.slice(1)) ? record : best), undefined);
+
 /**
- * "last command" and "last error", which the evidence field offers, as the id of the record they name: the command that
- * ran last (an id is issued at a command's first run, so a later re-run keeps an older id) and the newest error.
+ * "last command" and "last error", which the evidence field offers, as the id of the record they name. An error seen
+ * again keeps its first id too and carries no time, so "last error" is found through the command that failed last; an
+ * error no command produced falls back to the newest id.
  */
 function namedId(id: string, ledger: ToolContext["ledger"]): string {
-  if (id === "last command") {
-    const newest = ledger.commands.reduce<CommandRecord | undefined>((best, record) => (!best || (record.lastRanAt ?? "") >= (best.lastRanAt ?? "") ? record : best), undefined);
-    return newest?.id ?? id;
-  }
-  if (id === "last error") {
-    const newest = ledger.errors.reduce<ErrorRecord | undefined>((best, record) => (!best || Number(record.id.slice(1)) > Number(best.id.slice(1)) ? record : best), undefined);
-    return newest?.id ?? id;
-  }
-  return id;
+  if (id === "last command") return ranLast(ledger.commands)?.id ?? id;
+  if (id !== "last error") return id;
+  const failed = ranLast(ledger.commands.filter((record) => exited(record, false)));
+  const hit = failed && highestId(ledger.errors.filter((record) => record.sourceCommand === failed.command));
+  return (hit ?? highestId(ledger.errors))?.id ?? id;
 }
 
 /** The evidence one id names, if it is of a kind `allowed` accepts. */
