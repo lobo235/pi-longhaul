@@ -8,6 +8,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.4.3] - 2026-12-09
+
+### Changed
+
+- pi **1.9.0** is verified and recorded in `pi-compat.json`, so sessions on the 1.9 line run without the unverified
+  notice. No extension contract moved: the nightly job's steps pass on it locally, and `npm test` (1046 tests), the
+  packed-package compaction smoke, `npm run cross-version` (20 pi versions, 200 model requests) and `check-pack`
+  are green. pi 1.9.0's changes do not reach Longhaul: it uses neither codemode nor `pi.getAllTools()` (which now
+  reports `outputSchema`), registers no provider (the `ProviderModelConfig` types only moved), and pi's
+  `SessionManager` and compaction declarations are unchanged. The vendored `@earendil-works/pi-coding-agent` moves
+  1.8.0 → 1.9.0.
+
 ## [v1.4.2] - 2026-12-09
 
 ### Fixed
