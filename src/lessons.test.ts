@@ -84,10 +84,13 @@ test("a correction marked as a Lesson is a rule: its text is the user's verified
 test("a Lesson rests on evidence code can check: what each type accepts, and the refusal that says what to fix (table)", async () => {
   const cases: Array<[string, Record<string, unknown>, { evidence: unknown; fix?: unknown } | RegExp]> = [
     ["procedure on a command that worked", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "C2" }, { evidence: [{ id: "C2", kind: "command", text: "npm ci --legacy-peer-deps" }] }],
+    ["procedure on \"last command\", which the evidence field offers: the command that ran last", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "last command" }, { evidence: [{ id: "C2", kind: "command", text: "npm ci --legacy-peer-deps" }] }],
     ["procedure on the user's words", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "u2" }, { evidence: [{ id: "u2", kind: "user", text: "never regenerate that lock with plain npm in this repo" }] }],
     ["procedure on a command that failed", { kind: "decision", text: "install agent deps with plain npm ci here", evidence: "C1" }, /a procedure Lesson needs `evidence`: a C<n> that worked \(exit 0\) or the user's u<n>/],
     ["procedure with no evidence", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here" }, /a procedure Lesson needs `evidence`/],
     ["gotcha on the error the ledger recorded", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "E1", fix: "C2" }, { evidence: [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }], fix: { id: "C2", text: "npm ci --legacy-peer-deps" } }],
+    ["gotcha on \"last error\", fixed by \"last command\"", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last error", fix: "last command" }, { evidence: [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }], fix: { id: "C2", text: "npm ci --legacy-peer-deps" } }],
+    ["gotcha on \"last command\", which worked: named, then held to the same rule", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last command", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
     ["gotcha whose evidence worked", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C2", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
     ["gotcha with no fix", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1" }, /a gotcha Lesson needs `fix`/],
     ["gotcha whose fix failed too", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1", fix: "C1" }, /a gotcha Lesson needs `fix`/],
@@ -104,6 +107,47 @@ test("a Lesson rests on evidence code can check: what each type accepts, and the
     const [event] = sent(emitted);
     assert.deepEqual({ evidence: event?.evidence, ...(expected.fix ? { fix: event?.fix } : {}) }, expected, name);
   }
+});
+
+test("\"last command\" is the command that ran last, not the newest id: a re-run keeps the id of its first run", async () => {
+  const fake = fakePi({ exec: gitOnMain });
+  registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
+  const tool = fake.tools.find((candidate) => candidate.name === "longhaul_remember")!;
+  const branch = chain([
+    userEntry("m1", "Fix the install on this host"),
+    assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "check", [{ name: "bash", arguments: { command: "npm --version" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "11.6.2", false),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+  ]);
+  const { ctx } = fakeCtx({ branch, cwd: "/work/example" });
+  const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last command", fix: "C2", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: gotcha/);
+  assert.deepEqual(sent(fake.emitted)[0]?.evidence, [{ id: "C1", kind: "command", text: "npm ci" }]);
+});
+
+test("\"last error\" is the error the last command hit, not the newest id: an error seen again keeps its first id", async () => {
+  const fake = fakePi({ exec: gitOnMain });
+  registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
+  const tool = fake.tools.find((candidate) => candidate.name === "longhaul_remember")!;
+  const branch = chain([
+    userEntry("m1", "Fix the install on this host"),
+    assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "look", [{ name: "bash", arguments: { command: "cat missing.lock" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "cat: missing.lock: No such file or directory\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a4", "fixed", [{ name: "bash", arguments: { command: "npm ci --legacy-peer-deps" } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "added 12 packages", false),
+  ]);
+  const { ctx } = fakeCtx({ branch, cwd: "/work/example" });
+  // The working command ran last, so "last error" is the failure just before it: EUSAGE again, which kept E1.
+  const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last error", fix: "last command", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: gotcha/);
+  assert.deepEqual(sent(fake.emitted)[0]?.evidence, [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }]);
 });
 
 test("kind obsolete marks a Lesson that stopped holding, on the command or error that shows it; nothing enters the session state", async () => {

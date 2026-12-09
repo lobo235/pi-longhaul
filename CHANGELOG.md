@@ -8,6 +8,14 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Fixed
+
+- A Lesson whose `evidence` or `fix` was `"last command"` or `"last error"` was always refused, though the
+  field offers both. They now name the command that ran last (a re-run counts, though it keeps its first
+  run's id) and the error the command that failed last hit (an error seen again keeps its first id too), and are
+  then held to the same exit-code rules as a `C<n>` or `E<n>`.
+  Found in real sessions: four of the first seven Lessons agents marked were refused this way.
+
 ## [v1.4.1] - 2026-12-09
 
 ### Fixed

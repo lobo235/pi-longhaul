@@ -7,7 +7,7 @@
  * is refused, never sent (security.md T3).
  */
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
-import type { CommandRecord } from "./ledger/handoff.ts";
+import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { withdrawsSomething } from "./store/lift-words.ts";
 import type { ToolContext } from "./tool-context.ts";
@@ -66,8 +66,28 @@ const cut = (text: string) => (text.length > EVIDENCE_TEXT_MAX ? `${text.slice(0
 
 const exited = (record: CommandRecord, ok: boolean) => typeof record.lastExitCode === "number" && (record.lastExitCode === 0) === ok;
 
+/** The record that ran last: an id is issued at a command's first run, so a later re-run keeps an older id. */
+const ranLast = (records: CommandRecord[]) =>
+  records.reduce<CommandRecord | undefined>((best, record) => (!best || (record.lastRanAt ?? "") >= (best.lastRanAt ?? "") ? record : best), undefined);
+const highestId = (records: ErrorRecord[]) =>
+  records.reduce<ErrorRecord | undefined>((best, record) => (!best || Number(record.id.slice(1)) > Number(best.id.slice(1)) ? record : best), undefined);
+
+/**
+ * "last command" and "last error", which the evidence field offers, as the id of the record they name. An error seen
+ * again keeps its first id too and carries no time, so "last error" is found through the command that failed last; an
+ * error no command produced falls back to the newest id.
+ */
+function namedId(id: string, ledger: ToolContext["ledger"]): string {
+  if (id === "last command") return ranLast(ledger.commands)?.id ?? id;
+  if (id !== "last error") return id;
+  const failed = ranLast(ledger.commands.filter((record) => exited(record, false)));
+  const hit = failed && highestId(ledger.errors.filter((record) => record.sourceCommand === failed.command));
+  return (hit ?? highestId(ledger.errors))?.id ?? id;
+}
+
 /** The evidence one id names, if it is of a kind `allowed` accepts. */
-function evidenceOf(id: string, context: ToolContext, allowed: { failed?: boolean; worked?: boolean; anyCommand?: boolean; error?: boolean; user?: boolean }): LessonEvidence | undefined {
+function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boolean; worked?: boolean; anyCommand?: boolean; error?: boolean; user?: boolean }): LessonEvidence | undefined {
+  const id = namedId(named, context.ledger);
   if (/^C\d+$/.test(id)) {
     const record = context.ledger.commands.find((candidate) => candidate.id === id);
     const fits = record && (allowed.anyCommand || (allowed.failed && exited(record, false)) || (allowed.worked && exited(record, true)));
