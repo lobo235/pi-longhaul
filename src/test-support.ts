@@ -17,14 +17,19 @@ export interface FakePi {
   entryRenderers: Map<string, unknown>;
   /** Run every handler registered for `event`; the last non-undefined result wins, as pi's runner does. */
   emit: (event: string, payload: Record<string, unknown>, ctx: unknown) => Promise<unknown>;
+  /** What went out on pi.events, in order. */
+  emitted: Array<{ channel: string; data: unknown }>;
 }
 
-export function fakePi(): FakePi {
+type FakeExec = (command: string, args: string[], options?: { cwd?: string }) => Promise<{ stdout: string; stderr: string; code: number; killed: boolean }>;
+
+export function fakePi(options: { exec?: FakeExec } = {}): FakePi {
   const handlers = new Map<string, Handler[]>();
   const tools: FakePi["tools"] = [];
   const entries: FakePi["entries"] = [];
   const commands: FakePi["commands"] = new Map();
   const entryRenderers: FakePi["entryRenderers"] = new Map();
+  const emitted: FakePi["emitted"] = [];
   const pi = {
     registerEntryRenderer: (customType: string, renderer: unknown) => entryRenderers.set(customType, renderer),
     registerCommand: (name: string, command: { description?: string; handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, command),
@@ -32,7 +37,8 @@ export function fakePi(): FakePi {
     registerTool: (tool: FakePi["tools"][number]) => tools.push(tool),
     appendEntry: (customType: string, data: unknown) => entries.push({ customType, data }),
     getThinkingLevel: () => "off",
-    exec: async () => ({ stdout: "", stderr: "", code: 0, killed: false }),
+    exec: options.exec ?? (async () => ({ stdout: "", stderr: "", code: 0, killed: false })),
+    events: { emit: (channel: string, data: unknown) => emitted.push({ channel, data }), on: () => () => undefined },
   } as unknown as ExtensionAPI;
   const emit: FakePi["emit"] = async (event, payload, ctx) => {
     let result: unknown;
@@ -42,7 +48,7 @@ export function fakePi(): FakePi {
     }
     return result;
   };
-  return { pi, tools, entries, commands, entryRenderers, emit };
+  return { pi, tools, entries, commands, entryRenderers, emit, emitted };
 }
 
 export function modelWith(overrides: Partial<Model<any>> = {}): Model<any> {

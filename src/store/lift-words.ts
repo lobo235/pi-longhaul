@@ -270,6 +270,17 @@ function mentions(part: Part, rule: Rule, messageNamesRule: boolean, own: Insist
   return !part.withdraws && !insteadOf(part, rule) && rule.size >= 4 && sharedHere / rule.size >= 0.8;
 }
 
+/** A message as the lift checks read it: its first JUDGED_CHARS, spaces collapsed, interjections blanked. */
+const judgedText = (message: string) => message.slice(0, JUDGED_CHARS).replace(/[ \t]+/g, " ").replace(INTERJECTION, (phrase) => " ".repeat(phrase.length));
+
+/**
+ * Whether a message withdraws anything at all, for a lift whose rule Longhaul cannot see (a Lesson, lessons.ts): the
+ * weaker half of liftNamesRule, so the rule's own words quoted back, or any other message, lift nothing.
+ */
+export function withdrawsSomething(message: string): boolean {
+  return sentencesOf(judgedText(message)).some((sentence) => !sentence.inert && sentence.parts.some((part) => part.withdraws));
+}
+
 /**
  * Whether a user message withdraws the rule given in `ruleText`. Every part that mentions the rule must withdraw it:
  * a part that insists on it (a command pointing its way followed by its words, "is forbidden", "keep", "except",
@@ -282,7 +293,7 @@ function mentions(part: Part, rule: Rule, messageNamesRule: boolean, own: Insist
  * A refused lift leaves the rule in force, which the user can see and say again.
  */
 export function liftNamesRule(message: string, ruleText: string): boolean {
-  const text = message.slice(0, JUDGED_CHARS).replace(/[ \t]+/g, " ").replace(INTERJECTION, (phrase) => " ".repeat(phrase.length));
+  const text = judgedText(message);
   const rule = ruleOf(ruleText);
   const sentences = sentencesOf(text);
   if (findNearDuplicate(withoutWithdrawnNames(sentences), [{ id: "rule", text: ruleText }], 0.8)) return false;

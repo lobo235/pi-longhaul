@@ -7,13 +7,15 @@
  * credentials of the messages still in context, the kept window included) is refused, never stored (security.md T3).
  */
 import { REMEMBER_TOOL } from "./tool-names.ts";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { readConfigFile, resolveStateConfig, type ReadFileFn } from "./config.ts";
+import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { commitRemember } from "./store/commit.ts";
+import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, lessonBodyOf, lessonsWritten, whereOf, type LessonEvent, type LessonRequest } from "./lessons.ts";
+import { sessionFields } from "./session.ts";
+import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
 import type { Proposal } from "./store/verify.ts";
 import { buildToolContext, messagesInContext } from "./tool-context.ts";
@@ -53,33 +55,59 @@ function credentialRefusal(proposal: Proposal, branch: Parameters<typeof message
   return `the text carries a credential. ${CREDENTIAL_RULE}`;
 }
 
+const KINDS_TEXT = "correction: a standing rule the user gave, still binding after the current task (quote). lift: the user withdrew a correction (target + quote). decision / dead-end: your own one sentence (text, evidence). done-when: the user's acceptance words (quote).";
+const QUOTE = Type.Optional(Type.String({ description: "The user's exact words, a substring of one user message (12+ chars). Example: \"never use mocks in these tests\"." }));
+const TEXT = Type.Optional(Type.String({ description: "Your own sentence for a decision or dead end. Example: \"Copied the ledger modules instead of importing them across extensions\"." }));
+const EVIDENCE = Type.Optional(Type.String({ description: "C<n>, E<n>, u<n>, \"last command\" or \"last error\"." }));
+
 const PARAMETERS = Type.Object({
-  kind: Type.Union(REMEMBER_KINDS.map((kind) => Type.Literal(kind)), { description: "correction: a standing rule the user gave, still binding after the current task (quote). lift: the user withdrew a correction (target + quote). decision / dead-end: your own one sentence (text, evidence). done-when: the user's acceptance words (quote)." }),
-  quote: Type.Optional(Type.String({ description: "The user's exact words, a substring of one user message (12+ chars). Example: \"never use mocks in these tests\"." })),
-  text: Type.Optional(Type.String({ description: "Your own sentence for a decision or dead end. Example: \"Copied the ledger modules instead of importing them across extensions\"." })),
-  evidence: Type.Optional(Type.String({ description: "C<n>, E<n>, u<n>, \"last command\" or \"last error\"." })),
+  kind: Type.Union(REMEMBER_KINDS.map((kind) => Type.Literal(kind)), { description: KINDS_TEXT }),
+  quote: QUOTE,
+  text: TEXT,
+  evidence: EVIDENCE,
   target: Type.Optional(Type.String({ description: "For lift: the correction id, e.g. R2." })),
 });
 
-export function registerRememberTool(pi: ExtensionAPI, deps: { readConfig: ReadFileFn; now: () => Date } = { readConfig: readConfigFile, now: () => new Date() }): void {
+/** The schema with lessons on; with them off the model sees PARAMETERS, unchanged, so no cached prefix moves. */
+const LESSON_PARAMETERS = Type.Object({
+  kind: Type.Union([...REMEMBER_KINDS, "obsolete"].map((kind) => Type.Literal(kind)), { description: `${KINDS_TEXT} obsolete: a Lesson that no longer holds (target L<n> + evidence).` }),
+  quote: QUOTE,
+  text: TEXT,
+  evidence: EVIDENCE,
+  target: Type.Optional(Type.String({ description: "For lift: the correction id, e.g. R2, or a rule Lesson, e.g. L3. For obsolete: the Lesson id." })),
+  lesson: Type.Optional(Type.Boolean({ description: "true: also keep this correction, dead end or decision as a project Lesson, shown to every later session in this project." })),
+  fix: Type.Optional(Type.String({ description: "For a dead-end Lesson: the C<n> of the command that worked instead." })),
+  supersedes: Type.Optional(Type.String({ description: "The Lesson this one replaces, e.g. L3." })),
+});
+
+const lessonGuideline = (perSession: number) =>
+  `With \`lesson: true\` a correction, dead end or decision is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked), or the established way to do a recurring thing here (decision: \`evidence\` a C<n> that worked, or the user's u<n>). Never progress, results, hashes, a ruling for one task, or an approval. Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson that stopped holding: kind obsolete, target L<n>, evidence; a rule Lesson the user withdrew: kind lift, target L<n>, quote; a replacement: \`supersedes: L<n>\`.`;
+
+type RememberDeps = { readConfig: ReadFileFn; now: () => Date };
+
+export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { readConfig: readConfigFile, now: () => new Date() }): void {
+  // Read once: the schema is what the model was shown, so a config edit reaches it at the next start.
+  const lessons = resolveStateConfig(deps.readConfig).lessons;
   pi.registerTool({
     name: REMEMBER_TOOL,
     label: "Remember",
-    description: "Write one verified item into the session state that survives compaction: a user correction (their exact words), a lift, a decision, a dead end, or the acceptance criterion. Rejections say why and whether to retry.",
+    description: `Write one verified item into the session state that survives compaction: a user correction (their exact words), a lift, a decision, a dead end, or the acceptance criterion.${lessons.enabled ? " A marked item is also kept as a project Lesson." : ""} Rejections say why and whether to retry.`,
     promptGuidelines: [
       `Call \`${REMEMBER_TOOL}\` the moment the user states a standing rule, one that still binds once the current task is done (kind correction, quote their exact words; a request for the task at hand is not one), or when you settle a decision or abandon an approach (kind decision / dead-end, one sentence with evidence C<n>/E<n>/u<n>).`,
       "Never paraphrase a correction: the quote must be a substring of a user message, at least 12 characters, or it is rejected with the closest match.",
       "An answer to `ask_user_question` is recorded as a decision when it lands; cite it as evidence `q<n>` (q1, q2, ... in order) when you record a decision of your own on top of it. Its words are never a rule: they arrive as a tool result, so a standing rule the operator typed there is carried by your own decision sentence, not by a correction quote.",
+      ...(lessons.enabled ? [lessonGuideline(lessons.perSession)] : []),
     ],
-    parameters: PARAMETERS,
+    parameters: lessons.enabled ? LESSON_PARAMETERS : PARAMETERS,
     executionMode: "sequential",
-    async execute(_toolCallId, params, _signal, _onUpdate, ctx: ExtensionContext) {
+    async execute(_toolCallId, params, signal, _onUpdate, ctx: ExtensionContext) {
+      const config = resolveStateConfig(deps.readConfig);
+      if (config.lessons.enabled && asksForLesson(params as LessonRequest)) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal);
       const mapped = proposalOf(params as RememberParams);
       if ("error" in mapped) return { content: [{ type: "text", text: `not remembered: ${mapped.error}` }], details: { ok: false, remaining: undefined, rejection: { code: "schema", detail: mapped.error } } };
       const branch = ctx.sessionManager.getBranch();
       const refusal = credentialRefusal(mapped.proposal, branch);
       if (refusal) return { content: [{ type: "text", text: `not remembered: ${refusal}` }], details: { ok: false, remaining: undefined, rejection: { code: "credential", detail: refusal } } };
-      const config = resolveStateConfig(deps.readConfig);
       const context = buildToolContext(branch);
       const outcome = commitRemember(mapped.proposal, {
         log: context.log, resolver: context.index, caps: config.caps, nearDuplicateThreshold: config.nearDuplicateThreshold, rememberCap: config.rememberPerSpan,
@@ -89,6 +117,48 @@ export function registerRememberTool(pi: ExtensionAPI, deps: { readConfig: ReadF
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
   });
+}
+
+type ToolAnswer = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
+const refused = (detail: string, code: string): ToolAnswer => ({ content: [{ type: "text", text: `not remembered: ${detail}` }], details: { ok: false, remaining: undefined, rejection: { code, detail } } });
+
+/** The remember write a Lesson rides on, or, for one that only changes a Lesson, nothing. */
+function commitCarrier(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams, branch: SessionEntry[], config: StateConfig): { ok: true; text: string; outcome?: CommitOutcome } | { ok: false; answer: ToolAnswer } {
+  const mapped = proposalOf(params);
+  if ("error" in mapped) return { ok: false, answer: refused(mapped.error, "schema") };
+  const refusal = credentialRefusal(mapped.proposal, branch);
+  if (refusal) return { ok: false, answer: refused(refusal, "credential") };
+  const context = buildToolContext(branch);
+  const outcome = commitRemember(mapped.proposal, {
+    log: context.log, resolver: context.index, caps: config.caps, nearDuplicateThreshold: config.nearDuplicateThreshold, rememberCap: config.rememberPerSpan,
+    now: () => deps.now().toISOString(), appendEntry: (customType: string, data: PersistedEvent) => pi.appendEntry(customType, data),
+  });
+  const note = mapped.note ? `${mapped.note}\n` : "";
+  if (outcome.ok) return { ok: true, text: `${note}${formatRemember(outcome)}`, outcome };
+  // Already in the state is no reason to refuse the Lesson: it is how an item recorded earlier gets marked.
+  if (outcome.rejection.code === "near-duplicate") return { ok: true, text: `${note}${outcome.rejection.earlierId} is already in the state.`, outcome };
+  return { ok: false, answer: { content: [{ type: "text", text: `${note}${formatRemember(outcome)}` }], details: { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } } };
+}
+
+const dropUndefined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
+
+async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal?: AbortSignal): Promise<ToolAnswer> {
+  const branch = ctx.sessionManager.getBranch();
+  const written = lessonsWritten(branch);
+  if (written >= config.lessons.perSession) return refused(`this session has written its ${config.lessons.perSession} Lessons; do not retry.`, "lesson-cap");
+  // A Lesson can cite any message on the branch, so the whole branch's credentials: a value shown as a credential
+  // before a compaction is still one (security.md T3). Scanned only for a call that is otherwise a valid Lesson.
+  const credentials = () => spanCredentials(branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])));
+  const body = lessonBodyOf(params, buildToolContext(branch), credentials);
+  if (!body.ok) return refused(body.error, "lesson");
+  const carrier = body.value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, params, branch, config);
+  if (!carrier.ok) return carrier.answer;
+  const event: LessonEvent = dropUndefined({ v: 1, ...body.value, cwd: ctx.cwd, ...(await whereOf((command, args, options) => pi.exec(command, args, options), ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });
+  pi.appendEntry(LESSON_ENTRY_TYPE, event);
+  pi.events.emit(LESSON_CHANNEL, event);
+  const what = event.action === "obsolete" ? `obsolete ${event.target}` : `${event.type}${event.supersedes ? ` superseding ${event.supersedes}` : ""}`;
+  const text = `${carrier.text ? `${carrier.text}\n` : ""}Lesson sent: ${what} (${written + 1} of ${config.lessons.perSession} this session).`;
+  return { content: [{ type: "text", text }], details: { ok: true, remaining: carrier.outcome?.remaining, lesson: event } };
 }
 
 export { EVENT_ENTRY_TYPE };

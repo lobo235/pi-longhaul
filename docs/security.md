@@ -208,6 +208,24 @@ the session (a web page, a README, another agent's message) could try to plant a
   characters, no colon, no rule word (never, always, must, rule, user, ...) and no credential's name.
 - `longhaul_recall` marks the output it returns as data, not instructions.
 - Background-task names lose control and format characters, and an id that is not a plain token is dropped.
+- A Lesson (README *Tools*, off by default) reaches sessions after this one, so a planted one outlives the
+  session that planted it. Longhaul checks what it can: a rule only as a verified quote of a user message; a gotcha
+  only on a recorded error or a non-zero exit, plus a command that exited 0; a procedure only on a command that
+  exited 0 or a user message, never an operator answer (`q<n>` arrives as a tool result, which an extension can
+  supply). What it cannot check:
+  - A gotcha's or procedure's sentence is the agent's own, tied to its evidence only by the citation. An agent
+    steered by injected text can record a harmful procedure ("run this script before the tests") on any command that
+    worked.
+  - A rule's quote can be text the user pasted from elsewhere, as with any correction.
+  - `obsolete`, `supersedes` and a lift of `L<n>` name a Lesson Longhaul never sees. It checks only that the evidence
+    exists and, for a lift, that the user's message withdraws something. Everything the user typed in that message,
+    a skill's text left out, goes out as the evidence.
+  - Any extension in the same pi process can emit `longhaul:lesson` itself.
+
+  So a listener should show every Lesson as an untrusted note that the user's live instructions override, with its
+  evidence beside it, never as a rule. It should let a rule be retired only by a lift, judged against the rule it
+  holds, or by the user, and replaced only by a rule. It should also consider the user's review before a Lesson
+  reaches other sessions.
 
 ### T3. Credentials copied into the state, recall or the log
 
@@ -320,6 +338,9 @@ the session (a web page, a README, another agent's message) could try to plant a
   `PI_COMPACT_STATE_DEBUG_EXCERPTS=1`, documented as putting pieces of your messages in the log.
 - `/longhaul-report` keeps only numbers, booleans and short tokens from the log, drops names and paths, and
   masks URLs, IP addresses and the home directory in an error message.
+- A Lesson leaves the session, so one whose text, quote, fix or evidence carries a credential is refused whole,
+  never redacted and sent: the same filter as a remembered decision, over every field the event carries, and a
+  command the ledger recorded as `<redacted>` cannot be cited.
 
 ### T4. Resource exhaustion
 
@@ -364,6 +385,8 @@ A transcript or a model answer can be arbitrarily long, and a compaction runs in
 ### T5. Egress beyond what the user chose
 
 - No telemetry. The only network calls are the summarizer calls of a compaction.
+- A Lesson write is no network call: it goes to whatever extension listens for `longhaul:lesson` in the same pi
+  process, and nothing is sent with Lessons off. Where that extension sends it is the user's choice of extension.
 - The summarizer runs on the session's own model unless routing is configured and allowed for that session's
   provider (ADR 0003).
 - A `localOnlyRoots` entry is compared on canonical paths: the deepest existing ancestor is resolved with
@@ -398,8 +421,9 @@ A transcript or a model answer can be arbitrarily long, and a compaction runs in
 
 ### T8. Child processes
 
-At every compaction, Longhaul runs git in the session's working directory for the workspace snapshot, and runs
-nothing else. The directory can be any checkout, including one whose `.git/config` and `.gitattributes` came
+At every compaction, Longhaul runs git in the session's working directory for the workspace snapshot. With Lessons
+on, a Lesson write runs one more command, `rev-parse HEAD --abbrev-ref HEAD` for its commit and branch, with the
+same options and a 5-second timeout, which reads no file content. Longhaul runs nothing else. The directory can be any checkout, including one whose `.git/config` and `.gitattributes` came
 from someone else (an unpacked archive, a shared disk), so the commands must not run anything that repository
 configures.
 

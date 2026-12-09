@@ -36,7 +36,7 @@ only on synthetic sessions (see [docs/evaluation.md](docs/evaluation.md)).
 ## Invariants (do not break these)
 
 1. **Persisted names never change.** Custom entry types (`compaction-state.event`, `compaction-state.span`,
-   `compaction-state.line`),
+   `compaction-state.line`, `compaction-state.lesson`),
    event kinds, ids (`C12`, `E3`, `R1`, `D1`), the log path and the env var names are read back from existing
    transcripts and logs. A rename needs a migration, an ADR and a major version.
 2. **pi versions are verified, not assumed.** `src/pi-compat.test.ts` fails on a vendored pi that

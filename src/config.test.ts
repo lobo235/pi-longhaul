@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { configPath, DEFAULT_COLD_SLICE_CAPS, DEFAULT_NEAR_DUPLICATE_THRESHOLD, DEFAULT_REMEMBER_PER_SPAN, MODEL_ENV, readConfigFile, resolveNarrativeRoute, resolveStateConfig, warmModeNotice } from "./config.ts";
+import { configPath, DEFAULT_COLD_SLICE_CAPS, DEFAULT_NEAR_DUPLICATE_THRESHOLD, DEFAULT_REMEMBER_PER_SPAN, MODEL_ENV, readConfigFile, resolveNarrativeRoute, resolveStateConfig, warmModeNotice, DEFAULT_LESSONS } from "./config.ts";
 import { DEFAULT_NARRATIVE_POLICY } from "./narrative/policy.ts";
 import { DEFAULT_ROUTE_HEALTH } from "./narrative/route-health.ts";
 import { DEFAULT_TURNS_POLICY } from "./narrative/turns/policy.ts";
@@ -18,6 +18,7 @@ test("resolveStateConfig: no file, empty file, and junk all give the defaults", 
     assert.deepEqual(config.caps, DEFAULT_CAPS, String(raw));
     assert.deepEqual(config.claimPatterns, DEFAULT_CLAIM_PATTERNS);
     assert.equal(config.rememberPerSpan, DEFAULT_REMEMBER_PER_SPAN);
+    assert.deepEqual(config.lessons, DEFAULT_LESSONS);
     assert.deepEqual(config.coldSliceCaps, DEFAULT_COLD_SLICE_CAPS);
     assert.equal(config.nearDuplicateThreshold, DEFAULT_NEAR_DUPLICATE_THRESHOLD);
     assert.deepEqual(config.narrativePolicy, DEFAULT_NARRATIVE_POLICY);
@@ -41,6 +42,9 @@ test("resolveStateConfig: each key overrides independently and is bounded (table
     ["a malformed claim pattern keeps the defaults", { claimPatterns: [{ pattern: "x", kind: "bogus" }] }, (c) => assert.deepEqual(c.claimPatterns, DEFAULT_CLAIM_PATTERNS)],
     ["remember cap bounded 1..50", { rememberPerSpan: 500 }, (c) => assert.equal(c.rememberPerSpan, DEFAULT_REMEMBER_PER_SPAN)],
     ["remember cap in range", { rememberPerSpan: 3 }, (c) => assert.equal(c.rememberPerSpan, 3)],
+    ["lessons on only for a literal true", { lessons: { enabled: "true" } }, (c) => assert.deepEqual(c.lessons, DEFAULT_LESSONS)],
+    ["lessons on, per-session cap in range", { lessons: { enabled: true, perSession: 8 } }, (c) => assert.deepEqual(c.lessons, { enabled: true, perSession: 8 })],
+    ["lessons per-session cap bounded 1..50", { lessons: { enabled: true, perSession: 0 } }, (c) => assert.deepEqual(c.lessons, { enabled: true, perSession: DEFAULT_LESSONS.perSession })],
     ["cold slice caps merge per key", { coldSliceCaps: { commands: 20 } }, (c) => assert.deepEqual(c.coldSliceCaps, { ...DEFAULT_COLD_SLICE_CAPS, commands: 20 })],
     ["near-duplicate threshold 0.5..1", { nearDuplicateThreshold: 0.9 }, (c) => assert.equal(c.nearDuplicateThreshold, 0.9)],
     ["near-duplicate threshold out of range", { nearDuplicateThreshold: 0.1 }, (c) => assert.equal(c.nearDuplicateThreshold, DEFAULT_NEAR_DUPLICATE_THRESHOLD)],
@@ -63,7 +67,7 @@ test("resolveStateConfig: each key overrides independently and is bounded (table
     ["turns policy via resolveTurnsPolicy", { narrativeTurns: { repairTurns: 1, disabledChecks: ["now.resume"] } }, (c) => { assert.equal(c.narrativeTurns.repairTurns, 1); assert.deepEqual(c.narrativeTurns.disabledChecks, ["now.resume"]); }],
   ];
   for (const [, raw, check] of cases) check(resolveStateConfig(() => JSON.stringify(raw)));
-  assert.equal(cases.length, 27);
+  assert.equal(cases.length, 30);
 });
 
 test("resolveNarrativeRoute: env wins, then config; with neither, no session routes (it summarizes on its own model)", () => {

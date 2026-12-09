@@ -51,7 +51,7 @@ export const WORKSPACE_STATUS_CHARS = 2000;
 const TEST_COMMAND_RE = /(node --test|npm test|pytest|go test|cargo test|make (check|test))/;
 
 /** Every git invocation gets these first: no hooks, no fsmonitor program, no optional index writes. */
-const GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "--no-optional-locks"];
+export const GIT_OPTIONS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "--no-optional-locks"];
 
 /** Config scopes that are the user's own. Any other (`local`, `worktree`) is the repository's, so untrusted. */
 const USER_SCOPES = new Set(["system", "global", "command"]);

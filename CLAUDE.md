@@ -14,8 +14,9 @@ list adds who reads each part, so a change can update them in the same piece of 
 - Environment variables `PI_COMPACTOR`, `PI_COMPACT_STATE_*` and `PI_COMPACTOR_STATE_LOADED` (set by Longhaul
   while loaded, so another compactor extension can defer to it).
 - The `/longhaul-report` command, the tools `longhaul_remember` and `longhaul_recall` and their parameters.
-- Persisted transcript entries: `compaction-state.event`, `compaction-state.span`, `compaction-state.line` and
-  the compaction entry's details. An older transcript must still resume.
+- Persisted transcript entries: `compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
+  `compaction-state.lesson` and the compaction entry's details. An older transcript must still resume.
+- The `longhaul:lesson` event on pi's event bus (version 1, README *Tools*), sent only with `lessons.enabled`.
 - The log's event types (`logs/compaction-state.jsonl` by default).
 - `pi-compat.json`: the pi release lines Longhaul is verified against.
 
@@ -26,6 +27,8 @@ list adds who reads each part, so a change can update them in the same piece of 
 - pi-session-affinity's README points to `summarizerHeaders` for compaction calls, and documents the same
   header shape; renaming the key or changing its shape is a change there too.
 - Another compactor extension that reads `PI_COMPACTOR` / `PI_COMPACTOR_STATE_LOADED` to stand down.
+- An extension that listens for `longhaul:lesson` and keeps Lessons (the maintainer's private operations repo has
+  one); a change to the event's fields is a change there too.
 - The maintainer's private operations repo carries an in-tree copy of this extension and a pre-push guard for
   this clone; a contract change is also a change there.
 - Docs that describe the surface: README (*Configuration*, *Tools*, *Versioning*), `docs/how-it-works.md`,

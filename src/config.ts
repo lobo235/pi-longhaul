@@ -27,6 +27,9 @@ export const MODEL_ENV = "PI_COMPACT_STATE_MODEL";
 export interface ColdSliceCaps { commands: number; errors: number; commandChars: number }
 export const DEFAULT_COLD_SLICE_CAPS: ColdSliceCaps = { commands: 200, errors: 50, commandChars: 300 };
 export const DEFAULT_REMEMBER_PER_SPAN = 10;
+/** Lessons (lessons.ts): off unless enabled, and at most this many Lesson writes per Transcript. */
+export interface LessonsConfig { enabled: boolean; perSession: number }
+export const DEFAULT_LESSONS: LessonsConfig = { enabled: false, perSession: 5 };
 export { DEFAULT_NEAR_DUPLICATE_THRESHOLD };
 
 export interface StateConfig {
@@ -52,6 +55,7 @@ export interface StateConfig {
   summarizerHeaders: SummarizerHeaders;
   /** Kept-window thinking (kept-window.ts): unset strips only on a verified API. */
   keptWindowThinking?: KeptWindowThinking;
+  lessons: LessonsConfig;
 }
 
 export type ReadFileFn = () => string | undefined;
@@ -114,6 +118,11 @@ function coldSliceCapsOf(raw: unknown): ColdSliceCaps {
   };
 }
 
+function lessonsOf(raw: unknown): LessonsConfig {
+  const source = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  return { enabled: source.enabled === true, perSession: numberIn(source.perSession, DEFAULT_LESSONS.perSession, 1, 50) };
+}
+
 /** The non-empty string entries of a list, trimmed; anything else is dropped, and a non-list is none. */
 function namesOf(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -136,6 +145,7 @@ export function resolveStateConfig(readConfig: ReadFileFn): StateConfig {
     routeProviders: namesOf(source.routeProviders),
     localOnlyRoots: namesOf(source.localOnlyRoots),
     summarizerHeaders: resolveSummarizerHeaders(source.summarizerHeaders),
+    lessons: lessonsOf(source.lessons),
     ...(source.keptWindowThinking === "strip" || source.keptWindowThinking === "keep" ? { keptWindowThinking: source.keptWindowThinking } : {}),
   };
 }
