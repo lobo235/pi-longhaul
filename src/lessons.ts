@@ -7,7 +7,7 @@
  * is refused, never sent (security.md T3).
  */
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
-import type { CommandRecord } from "./ledger/handoff.ts";
+import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { withdrawsSomething } from "./store/lift-words.ts";
 import type { ToolContext } from "./tool-context.ts";
@@ -66,8 +66,25 @@ const cut = (text: string) => (text.length > EVIDENCE_TEXT_MAX ? `${text.slice(0
 
 const exited = (record: CommandRecord, ok: boolean) => typeof record.lastExitCode === "number" && (record.lastExitCode === 0) === ok;
 
+/**
+ * "last command" and "last error", which the evidence field offers, as the id of the record they name: the command that
+ * ran last (an id is issued at a command's first run, so a later re-run keeps an older id) and the newest error.
+ */
+function namedId(id: string, ledger: ToolContext["ledger"]): string {
+  if (id === "last command") {
+    const newest = ledger.commands.reduce<CommandRecord | undefined>((best, record) => (!best || (record.lastRanAt ?? "") >= (best.lastRanAt ?? "") ? record : best), undefined);
+    return newest?.id ?? id;
+  }
+  if (id === "last error") {
+    const newest = ledger.errors.reduce<ErrorRecord | undefined>((best, record) => (!best || Number(record.id.slice(1)) > Number(best.id.slice(1)) ? record : best), undefined);
+    return newest?.id ?? id;
+  }
+  return id;
+}
+
 /** The evidence one id names, if it is of a kind `allowed` accepts. */
-function evidenceOf(id: string, context: ToolContext, allowed: { failed?: boolean; worked?: boolean; anyCommand?: boolean; error?: boolean; user?: boolean }): LessonEvidence | undefined {
+function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boolean; worked?: boolean; anyCommand?: boolean; error?: boolean; user?: boolean }): LessonEvidence | undefined {
+  const id = namedId(named, context.ledger);
   if (/^C\d+$/.test(id)) {
     const record = context.ledger.commands.find((candidate) => candidate.id === id);
     const fits = record && (allowed.anyCommand || (allowed.failed && exited(record, false)) || (allowed.worked && exited(record, true)));
