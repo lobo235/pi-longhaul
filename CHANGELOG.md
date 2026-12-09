@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.4.1] - 2026-12-09
+
 ### Fixed
 
 - Development only: the pi copy the tests run on pins `minimatch` 11.0.9, which is affected by GHSA-3924-r96c-gp9w
