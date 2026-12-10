@@ -29,8 +29,31 @@ entries and log event types. Rendered state text, prompt wording and section lay
   a lift or `obsolete` refused on words that replaced a rule rather than withdrew it points to `supersedes`; and a
   gotcha that names another Lesson (`L1's copy no longer works`) is refused with `supersedes` offered instead.
 
+- **A rule that supersedes another keeps what still holds.** Every long test run lost part of a rule this way:
+  "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
+  pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
+  `longhaul:lesson-text` question, and refuses a quote that leaves out a clause the user's words never mention,
+  naming it. The clause can be joined to the quote with `…`, in the old rule's own words; sending the same call
+  again says the user replaced all of it. A listener that does not answer turns the check off.
+- **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
+  package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
+  (`C11`), slips with the shell itself (a pipe that hid an exit code, backticks inside double quotes), and progress
+  (`is now green`). Of 36 gotchas agents tried to record in test sessions, these and the machine-change check stop
+  15 of the 16 that were wrong and none of the 20 that were right. A small local model tried as a judge instead
+  (up to 4B parameters on CPU) wrongly rejected good ones or took seconds per gotcha, so none ships.
+- **Rules quote better.** A rule may join the user's words from several messages with `…` (each part is checked,
+  and each goes out as evidence); one that opens on `it` or `that is` is refused; a rule or gotcha this session
+  already sent is refused as a repeat unless a change to a Lesson came after it; and with Lessons on, a correction
+  kept without `lesson: true` is told how to keep it for later sessions. Paths under the session's directory go out
+  relative to it.
+
+### Added
+
+- The `longhaul:lesson-text` question (version 1): `{ v: 1, id }`, answered in place by a listener that sets `text`.
+
 ### Fixed
 
+- Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
 - The README tool-size test read the host's own `longhaul.json`, so it failed on a host with Lessons on.
 
 ## [v1.4.3] - 2026-12-09

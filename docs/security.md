@@ -218,9 +218,13 @@ the session (a web page, a README, another agent's message) could try to plant a
     worked: the machine-change check reads the command as written, so a script, a variable or an alias hides a
     write from it.
   - A rule's quote can be text the user pasted from elsewhere, as with any correction.
-  - `obsolete`, `supersedes` and a lift of `L<n>` name a Lesson Longhaul never sees. It checks only that the evidence
+  - `obsolete`, `supersedes` and a lift of `L<n>` name a Lesson Longhaul does not hold. It checks only that the evidence
     exists and, for a lift, that the user's message withdraws something. Everything the user typed in that message,
-    a skill's text left out, goes out as the evidence.
+    a skill's text left out, goes out as the evidence. For `supersedes` it asks the listener for the old rule's words
+    (`longhaul:lesson-text`), and a clause of them may be carried into the new rule beside the user's quote; that
+    clause is the listener's own answer, not evidence, so the listener can check it against the Lesson it holds. Any
+    extension can answer the question too, which at worst refuses a supersede or lets a rule carry words that
+    extension chose.
   - Any extension in the same pi process can emit `longhaul:lesson` itself.
 
   So a listener should show every Lesson as an untrusted note that the user's live instructions override, with its

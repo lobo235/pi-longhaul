@@ -248,8 +248,22 @@ done less: a gotcha needs the failure it records, so keep such a Lesson with you
 A gotcha's fix is taught to every later session, so one that changes the machine (`sudo`, a package or global
 install, a global git setting, a script piped from the network, or a write outside the repository, `/tmp` and `/dev`)
 is refused; the check reads the command as written, so a write hidden in a script or a variable is not seen. A
-gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal offers `supersedes` instead.
-Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`; a refused lift or
+gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal offers `supersedes` instead. A
+gotcha must teach something about the repository, so these are refused too, each with the reason: installing a tool
+or a package (setup, done once; running it without an install, such as `go run pkg@version` or `npx`, is fine), a
+path of this machine outside the repository, a session id (`C11`, `u4`, meaningless in a later session), a slip with
+the shell itself (a pipe that hid an exit code, backticks inside double quotes), and progress (`is now green`).
+Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
+
+A rule quotes the user: one substring of one message, or such quotes from several messages joined with `…`. A quote
+that opens on `it`, `they` or `that is` is refused, since read alone it names nothing. A rule or gotcha this session
+already sent is refused as a repeat, unless a change to a Lesson came after it. With Lessons on, a correction kept
+without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
+Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
+supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new quote leaves out a clause of
+it that the user's words do not mention, the call is refused with the clause named, and the clause can be joined to
+the quote with `…` in the old rule's own words, as long as one part is still the user's. Sending the same call again
+says the user's words replace all of `L<n>`. A listener that does not answer turns this check off. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
@@ -274,6 +288,12 @@ left out), so the listener can judge it against the rule it holds.
 
 Listen with `pi.events.on("longhaul:lesson", handler)`. Longhaul also records each write on the transcript as a
 `compaction-state.lesson` entry, which is what the per-session cap counts.
+
+Before a rule supersedes `L<n>`, Longhaul emits `longhaul:lesson-text` with `{ "v": 1, "id": "L3" }` and reads the
+same object back right after: a listener that knows `L3` sets `text` to its words, synchronously, before its first
+`await` (pi's event bus calls listeners in order, in the same tick). Leave `text` unset for a Lesson you do not hold
+or that is no longer active. Longhaul never asks for anything else, and an answer can only make it refuse a call or
+let the model carry that Lesson's own words forward.
 
 ## Configuration
 
@@ -477,7 +497,7 @@ Longhaul follows [Semantic Versioning](https://semver.org). The contract is:
 - the tool names `longhaul_remember` and `longhaul_recall` and their parameters;
 - the persisted entries (`compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
   `compaction-state.lesson`, the compaction details), including that an older transcript can still be resumed;
-- the `longhaul:lesson` event (version 1) and its fields;
+- the `longhaul:lesson` event (version 1) and its fields, and the `longhaul:lesson-text` question (version 1);
 - the log's event types.
 
 Removing or renaming any of these, or changing what it means, is a major version. The rendered state's text,
