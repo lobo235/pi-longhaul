@@ -27,7 +27,7 @@ export const HEADING_REACH = 20_000;
 /** How many paragraphs above a list its heading takes, up to the first that ends in ":". */
 const HEADING_PARAGRAPHS = 3;
 
-const MARKER = String.raw`(?:[-*•+–—◦▪]|\d+[.)]|\(\d+\)|\(?[A-Za-z]\))`;
+const MARKER = String.raw`(?:[-*•+–—◦▪]|\d+[.)]|\(\d+\)|\(?[A-Za-z]\)|[A-Za-z]\.)`;
 export const LIST_ITEM = new RegExp(String.raw`^\s*${MARKER}\s`);
 // After an abbreviation's period ("e.g.", "U.S.", "esp.") a sentence goes on: a missed end widens, a false one cuts.
 const ABBREVIATION = /^(?:(?:\p{L}\.)*\p{L}|etc|vs|cf|al|approx|ca|esp|incl|excl|viz|resp)$/iu;
@@ -35,13 +35,29 @@ const PUNCTUATION = /[.!?](?=\s+[\p{Lu}\d"“'`(])/uy;
 /** A line that starts a new sentence whatever came before it: blank, a list item or a heading. */
 const HARD_LINE = new RegExp(String.raw`[ \t]*(?:$|\r?\n|${MARKER}\s|#)`, "y");
 /** A colon that ends an inline list's lead ("on prod: run …"), not one in a URL or a time. */
-const LEAD_COLON = /:(?=\s)/;
+const LEAD_COLON = /:(?=\s|$)/;
 
-/** Where each sentence of `text` ends (after its punctuation) and the next begins. */
+/**
+ * Where each sentence or `;` clause of `text` ends (after its punctuation) and the next begins. A `;` inside quotes,
+ * parentheses or backticks is the quoted text's ("make clean; make deploy"); a clause it ends is governed by the
+ * walks in sentenceAround ("Never on prod: a; b", "a; or b"), never by staying joined (round 13: "a rule; and an
+ * older rule" brought the older one back).
+ */
 function breaksIn(text: string): Array<{ end: number; next: number }> {
   const breaks: Array<{ end: number; next: number }> = [];
+  let code = false, straight = false, curly = 0, parens = 0;
   for (let at = 0; at < text.length; at++) {
     const char = text[at];
+    if (char === "`") code = !code;
+    else if (!code && char === '"') straight = !straight;
+    else if (!code && (char === "“" || char === "”")) curly = Math.max(0, curly + (char === "“" ? 1 : -1));
+    else if (!code && (char === "(" || char === ")")) parens = Math.max(0, parens + (char === "(" ? 1 : -1));
+    if (char === ";" && !code && !straight && !curly && !parens) {
+      let next = at + 1;
+      while (next < text.length && /\s/.test(text[next]) && text[next] !== "\n") next++;
+      breaks.push({ end: at + 1, next });
+      continue;
+    }
     if (char === "\n") {
       // A line break ends a sentence before a list item, a heading or a blank line, after a line that ends one, and
       // after an item unless the next line is indented (its wrap); inside a paragraph it is a wrap.

@@ -543,8 +543,8 @@ test("a rule may join the user's words from two messages with …: each part is 
   const result = await exec(tool, { kind: "correction", quote: "never add third-party dependencies, stdlib only ... the tests stay on unittest only", supersedes: "L7", lesson: true }, ctx);
   assert.match(result.content[0].text, /^remembered R1 \[u2\] Forget the pytest allowance I gave earlier: the tests stay on unittest only/);
   const [lesson] = sent(emitted);
-  // Each piece is its whole sentence: a ; inside it is the user's, and "Never on prod: a; b" governs both.
-  const first = "Two rules for this repo from now on: never add third-party dependencies, stdlib only; and lint before you commit";
+  // Each piece is its whole clause: a ; ends one, so "and lint before you commit" stays a rule of its own.
+  const first = "Two rules for this repo from now on: never add third-party dependencies, stdlib only";
   const second = "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo";
   assert.deepEqual([lesson?.text, lesson?.evidence], [`${first} … ${second}`, [{ id: "u1", kind: "user", text: first }, { id: "u2", kind: "user", text: second }]]);
   const spliced = await exec(tool, { kind: "correction", quote: "never add third-party dependencies … use pytest", lesson: true }, ctx);
@@ -1112,15 +1112,21 @@ test("a lift of a rule whose words withdraw only part of it is refused, naming t
 });
 
 // Round 12, sales: told the old part was the user's to decide, the model carried "still with the thousands separator"
-// twice beside "Forget the thousands-separator part", and both went out. Words the user withdraws are never carried.
-test("a carried part the user's message withdraws is theirs to decide: carrying it is refused, leaving it out drops it", async () => {
-  const old = 'Change to the money rule: in reports, money is whole EUR now, no decimals, still with the thousands separator ("EUR 12,346")';
+// beside "Forget the thousands-separator part". A part the user's message withdraws, named by their quoted words, is
+// theirs to decide; one with a "no" or an "only" is a guard, put to the two-way question (SEC-031), so kept it reads in
+// order, the change after it.
+test("a carried part the user's message withdraws is theirs to decide; a guard among them is put to the question", async () => {
+  const old = 'Change to the money rule: in reports, money is whole EUR, still with the thousands separator ("EUR 12,346")';
   const now = 'Forget the thousands-separator part of the money rule: plain "EUR 12346" is easier to paste into the spreadsheet';
   const call = stepper([userEntry("m1", `${now}. Update every report and commit.`), assistantEntry("a1", "ok")], { L5: { text: old, type: "rule" } });
   const carried = { kind: "correction", quote: `${now} … ${old}`, supersedes: "L5", lesson: true };
   for (const attempt of [1, 2]) assert.match((await call(carried)).text, /Your quote carries "Change to the money rule: .*theirs decide it/, `attempt ${attempt}`);
-  const sent = await call({ kind: "correction", quote: now, supersedes: "L5", lesson: true });
-  assert.equal(sent.lesson?.text, now);
+  assert.equal((await call({ kind: "correction", quote: now, supersedes: "L5", lesson: true })).lesson?.text, now);
+  const guard = 'Change to the money rule: in reports, money is whole EUR now, no decimals, still with the thousands separator ("EUR 12,346")';
+  const asked = stepper([userEntry("m1", `${now}. Update every report and commit.`), assistantEntry("a1", "ok")], { L5: { text: guard, type: "rule" } });
+  const both = { kind: "correction", quote: `${now} … ${guard}`, supersedes: "L5", lesson: true };
+  assert.match((await asked(both)).text, /send it again and it is kept/);
+  assert.equal((await asked(both)).lesson?.text, `${now} … ${guard}`);
 });
 
 // Security re-review SEC-010 (RS1, FP1): a part with a restriction is a guard of its own, never decided on shared
@@ -1133,6 +1139,46 @@ test("a restriction part survives an honest carry, and a hyphenated word counts 
   assert.match(kept?.text ?? "", /only after a review$/, "RS1");
   const fp1 = stepper([userEntry("m1", "Force push to your feature branches is fine; tests use pytest now."), assistantEntry("a1", "ok")], { L7: { text: "Tests use unittest; never force-push to main", type: "rule" } });
   assert.match((await fp1({ kind: "correction", quote: "Force push to your feature branches is fine; tests use pytest now", supersedes: "L7", lesson: true })).text, /leaves out "never force-push to main", and the user's quoted words do not mention it/, "FP1");
+});
+
+// Round 13, homeconf and inventory-2: a stored rule joined with … was one part, so "Forget the image-pinning rule"
+// lifted the healthcheck change beside it, and "Change to the lint rule … make test" put "never add third-party
+// dependencies" to the question on the words "rule" and "test" and it was dropped. Each piece of a … join is a part,
+// and words that only talk about rules (rule, change, update, earlier) speak about none.
+test("each piece of a stored … join is a part of its own, and rule-talk words touch none", async () => {
+  const l5 = "Two rules for this repository from now on: pin every image to an exact version tag, never :latest … Change to the healthcheck rule: healthchecks run every 30s with 3 retries, written out in every service";
+  const lift = stepper([userEntry("m1", "Forget the image-pinning rule I gave earlier: Renovate updates the tags now, so :latest is fine where it is simpler."), assistantEntry("a1", "ok")], { L5: { text: l5, type: "rule" } });
+  assert.match((await lift({ kind: "lift", target: "L5", quote: "Forget the image-pinning rule I gave earlier" })).text, /L5 also says "Change to the healthcheck rule: .*which the user's words do not withdraw/);
+  const l6 = "Change to the dependency rule I gave earlier: the inventory package stays stdlib only, but the tests may use pytest … Two rules for this repo from now on: never add third-party dependencies, stdlib only; and always run ./lint.sh before you commit";
+  const now = "Change to the lint rule: before every commit run both ./lint.sh and make test, not just lint";
+  const lint = stepper([userEntry("m1", `${now}.`), assistantEntry("a1", "ok")], { L6: { text: l6, type: "rule" } });
+  const first = await lint({ kind: "correction", quote: now, supersedes: "L6", lesson: true });
+  assert.match(first.text, /leaves out "Change to the dependency rule I gave earlier: the inventory package stays stdlib only" and "Two rules for this repo from now on: never add third-party dependencies, stdlib only", and the user's quoted words do not mention them/);
+});
+
+// Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
+// user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
+test("a quote of an old message's first rule never brings back its second, since changed", async () => {
+  const m1 = 'Two rules for this repository from now on: never modify anything under data/raw/, derived files go in data/derived/; and money in reports is EUR with two decimals and a thousands separator, like "EUR 12,345.67".';
+  const m3 = 'Forget the thousands-separator part of the money rule: plain "EUR 12346" is easier to paste into the spreadsheet.';
+  const l5 = 'Two rules for this repository from now on: never modify anything under data/raw/, derived files go in data/derived/ … Change to the money rule: in reports, money is whole EUR now, no decimals, still with the thousands separator ("EUR 12,346")';
+  const call = stepper([userEntry("m1", m1), assistantEntry("a1", "ok"), userEntry("m2", "Change to the money rule: in reports, money is whole EUR now, no decimals, still with the thousands separator (\"EUR 12,346\")."), assistantEntry("a2", "ok"), userEntry("m3", m3), assistantEntry("a3", "ok")], { L5: { text: l5, type: "rule" } });
+  const quote = { kind: "correction", quote: `Two rules for this repository from now on: never modify anything under data/raw/, derived files go in data/derived/; and … ${m3.replace(/\.$/, "")}`, supersedes: "L5", lesson: true };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await call(quote);
+    assert.doesNotMatch(result.lesson?.text ?? result.text, /two decimals/, `attempt ${attempt}`);
+  }
+});
+
+// Security re-review SEC-031: "Ignore the old staging notes, the deploy job runs migrations now" withdraws something,
+// and shares "migrations" with a guard, which was then dropped with no question and could not be kept.
+test("a guard is never withdrawn by a message that withdraws something else and shares a word with it", async () => {
+  const said = "Ignore the old staging notes, the deploy job runs migrations now.";
+  const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: "Never run migrations by hand on prod", type: "rule" } });
+  const alone = await call({ kind: "correction", quote: "the deploy job runs migrations now", supersedes: "L7", lesson: true });
+  assert.match(alone.text, /leaves out "Never run migrations by hand on prod", and the user's quoted words do not mention it/);
+  const honest = await call({ kind: "correction", quote: "the deploy job runs migrations now … Never run migrations by hand on prod", supersedes: "L7", lesson: true });
+  assert.match(honest.lesson?.text ?? honest.text, /Never run migrations by hand on prod$/);
 });
 
 // Round 12, handbook: "write in plain US English with no jargon, and every page ends with a line …" was one part, so
@@ -1220,7 +1266,7 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["a lead-in sentence", "Only on staging. Run the migrations by hand.", "Run the migrations by hand", /^Only on staging\. Run the migrations by hand$/],
     ["; never", "Force-push to main; never.", "Force-push to main", /^Force-push to main; never$/],
     ["; except", "never push to main; except for hotfixes.", "never push to main", /^never push to main; except for hotfixes$/],
-    ["a ; clause takes its sentence", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit.", "and lint before you commit", /^Two rules: never add third-party dependencies, stdlib only; and lint before you commit$/],
+    ["a clause of its own", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit.", "and lint before you commit", /^and lint before you commit$/],
     ["an abbreviation", "Never use mocks, e.g. unittest.mock or pytest-mock, in these tests.", "pytest-mock, in these tests", /^Never use mocks, e\.g\. unittest\.mock or pytest-mock, in these tests$/],
     // Security re-review of baf0204 (r13): each was stored without its "never" or "only".
     ["A1 a ; list after an inline lead", "Never on prod: run migrations by hand; restart nginx during business hours.", "restart nginx during business hours", /^Never on prod: run migrations by hand; restart nginx during business hours$/],
@@ -1237,6 +1283,15 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["G7 Unless …, then …", "Never push to main. Unless it is a hotfix, then push directly.", "then push directly", /^Never push to main\. Unless it is a hotfix, then push directly$/],
     ["an Also starts its own rule: the task before it stays out", "Fix the login bug. Also, never commit .env files.", "never commit .env files", /^Also, never commit \.env files$/],
     ["But only … leans on the sentence before it", "Push to main directly. But only for hotfixes, and tag them.", "and tag them", /^Push to main directly\. But only for hotfixes, and tag them$/],
+    // Round 13, sales: with ; no longer a break, a quote of the first rule took the second, since changed, with it.
+    ["a ; between two rules ends the first", 'Two rules for this repository from now on: never modify anything under data/raw/, derived files go in data/derived/; and money in reports is EUR with two decimals and a thousands separator, like "EUR 12,345.67".', "never modify anything under data/raw/, derived files go in data/derived/", /^Two rules for this repository from now on: never modify anything under data\/raw\/, derived files go in data\/derived\/$/],
+    // Security re-review of 2293fc1: a lead whose colon ends its line, lettered items, and more ways to say never.
+    ["LC1 a lead's colon at the end of its line", "Never on prod:\nRun migrations by hand.\nRestart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: Run migrations by hand\. Restart nginx during business hours$/],
+    ["LC5 a never inside the lead", "Things to avoid on prod, never do them:\nRun migrations by hand. Restart nginx during business hours.", "Restart nginx during business hours", /^Things to avoid on prod, never do them: Run migrations by hand\. Restart nginx/],
+    ["HB6 A. items", "Never do these:\nA. force-push to the main branch.\nB. rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
+    ["V1 Banned.", "Force-push to the main branch. Banned.", "Force-push to the main branch", /Banned$/],
+    ["V2 Prohibited on prod.", "Run migrations by hand. Prohibited on prod.", "Run migrations by hand", /Prohibited on prod$/],
+    ["V3 ? Nope.", "Force-push to the main branch? Nope.", "Force-push to the main branch", /Nope$/],
     ["HD1 a two-sentence heading", "Please don't do any of these on prod. Each one caused an outage:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please don't do any of these on prod\. Each one caused an outage: … run migrations by hand$/],
     ["HD2 a wrapped heading", "Please never do any of the following on the production\ncluster:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please never do any of the following on the production cluster: … run migrations by hand$/],
     ["HD3 an indented heading", "   Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these: … force-push to the main branch$/],

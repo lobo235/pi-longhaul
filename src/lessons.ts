@@ -97,20 +97,21 @@ export type LessonTextQuery = { v: 1; id: string; text?: string; type?: string }
 /** What the listener said about a Lesson: its words and its type, each only if it knows them. */
 export type LessonLookup = (id: string) => { text?: string; type?: string } | undefined;
 
-const COMMON = new Set("about after again also always before both but can does each every from gave give goes have here into just keep like more must need never none not now only over said same says should some stay still such than that the their them then there these they this those under until used uses want when where which while will with without would your".split(" "));
+// Function words, and the words of talking about rules (round 13: "Change to the lint rule" spoke about every rule).
+const COMMON = new Set("about after again also always before both but can change changed does each earlier every from gave give given goes have here into just keep like more must need never none not now only over rule said same says should some standing stay still such than that the their them then there these they this those under until update updated used uses want when where which while will with without would your".split(" "));
 /** The words that carry a rule's meaning: four letters or more, not common, a plural or third-person -s folded. */
 const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? []).flatMap((word) => [word, ...(word.includes("-") ? word.split("-").filter((piece) => piece.length >= 4) : [])]).filter((word) => !COMMON.has(word)).map((word) => word.replace(/ies$/, "y").replace(/(?<=[^s])s$/, "")).filter((word) => !COMMON.has(word)));
 
 /**
  * The parts of a rule that can be carried on their own: its sentences, its ;-separated parts, and the two sides of
- * ", but" and of ", and" (round 12: two rules in one sentence were one part). Never a split at a comma, a colon or a dash, which bind a "never", a condition or an example to what it
+ * ", but" and of ", and" (round 12: two rules in one sentence were one part), and each piece of a … join (round 13). Never a split at a comma, a colon or a dash, which bind a "never", a condition or an example to what it
  * governs (security re-reviews, 2026-12-10). A part that opens with a condition ("only …", "but only …", "except …"),
  * a short restriction ("Hotfixes only."), and one with no words of its own ("No."), belongs to the part before it; a separator inside
  * quotes or backticks is the quoted text's.
  */
 function partsOf(rule: string): string[] {
   const shielded = rule.replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, (span) => span.replace(/[;.!?,]/g, (char) => SHIELD[char]));
-  const pieces = shielded.split(/(\s*;\s*|(?<=[.!?])\s+(?=[A-Z"“`])|\s*,\s*(?=(?:but|and)\s))/);
+  const pieces = shielded.split(/(\s*;\s*|\s+…\s+|(?<=[.!?])\s+(?=[A-Z"“`])|\s*,\s*(?=(?:but|and)\s))/);
   const merged: string[] = [];
   for (let at = 0; at < pieces.length; at += 2) {
     const piece = pieces[at].trim().replace(/^(?:but|and)\s+/i, "");
@@ -125,7 +126,7 @@ const CONDITION = /^(?:except|unless|or|nor|if|only|when|whenever|while|until|af
 const SHIELD: Record<string, string> = { ";": "", ".": "", "!": "", "?": "", ",": "" };
 const UNSHIELD = Object.fromEntries(Object.entries(SHIELD).map(([char, stand]) => [stand, char]));
 /** A guard's words: "never", "no", and every "-n't", curly apostrophe included (phones type ’). */
-const NEGATION = /\b(?:never|not|no|nor|neither|none|nothing|nobody|without|cannot|avoid|stop|quit|forbidden|rather than|instead of|do not|must not|\w+n['’]t)\b/i;
+const NEGATION = /\b(?:never|not|no|nor|neither|none|nothing|nobody|without|cannot|avoid|stop|quit|forbidden|banned|prohibited|disallowed|off[- ]limits|nope|nah|rather than|instead of|do not|must not|\w+n['’]t)\b/i;
 /** Text as its words alone, so "main" is never found inside "maintenance" (security re-review SEC-015). */
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 const within = (outer: string, inner: string) => wordsOf(outer).includes(wordsOf(inner));
@@ -141,8 +142,10 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
   const spans = new Map<string, Array<Span & { heading?: boolean }>>();
   const order: Array<string | QuotedPart> = [];
   const add = (part: QuotedPart) => order.some((entry) => typeof entry !== "string" && entry.text === part.text) || order.push(part);
-  for (const part of asked) {
-    if (!part.ordinal) { add(part); continue; }
+  for (const asked_ of asked) {
+    if (!asked_.ordinal) { add(asked_); continue; }
+    // A piece cut after "; and" ends on the model's cut, not the user's words: it reaches no further clause (round 13).
+    const part = { ...asked_, ordinal: asked_.ordinal, text: asked_.text.replace(/(?:\s*[;,]\s*(?:and|but|or|nor)?|\s+(?:and|but|or|nor))\s*$/i, "") || asked_.text };
     const message = userWords(context, part.ordinal);
     const found = message === undefined ? null : locate(part.text, message);
     if (!message || !found) return `"${part.text.slice(0, 160)}" is not in the user's message ${part.ordinal} as written: quote their words exactly.`;
@@ -206,10 +209,12 @@ const GOVERNING: Governing = {
   limits: (lead) => NEGATION.test(lead) || RESTRICTION.test(lead),
 };
 const opening = (sentence: string) => sentence.trim().replace(/^[^\p{L}\p{N}]+/u, "");
-/** A sentence of a word or two and a "never" or a restriction, or a few words ending on one ("Release branches excepted."). */
+/** A sentence of a word or two and a "never" or a restriction, or up to three ending on one ("Release branches excepted."). */
 function fragment(sentence: string): boolean {
-  const size = distinct(meaningWords(sentence)).length;
-  return (size <= 2 && (NEGATION.test(sentence) || RESTRICTION.test(sentence))) || (size <= 4 && /\b(?:only|excepted|excluded|aside)\W*$/i.test(sentence));
+  if (/:/.test(sentence)) return false; // a lead, not a fragment ("Two rules: …, stdlib only;")
+  const size = distinct(meaningWords(sentence)).length, lead = unjoined(opening(sentence));
+  // It opens on its never or limit ("Not on Fridays."); "lint before you commit" is an instruction of its own.
+  return (size <= 2 && (NEGATION.exec(lead)?.index === 0 || RESTRICTION.exec(lead)?.index === 0)) || (size <= 3 && /\b(?:only|excepted|excluded|aside)\W*$/i.test(sentence));
 }
 
 /** Where a quote's words are in a message, however its spaces and line breaks fall, as the quote check finds them. */
@@ -356,8 +361,10 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
 // A guard leaves only when the model, asked, leaves it out: word overlap cannot tell "force-push to feature branches is
 // fine" from withdrawing "never force-push to main" (security re-review SEC-010). Other parts the quoted words mostly
 // restate ("Last reviewed: YYYY-MM" beside "Reviewed: YYYY-MM-DD") are the user's to decide.
+/** A guard or a limit: what it forbids or bounds leaves only by the two-way question, never on shared words. */
+const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part) || CONDITION.test(unjoined(part));
 function restates(part: string, said: ReadonlySet<string>): boolean {
-  if (NEGATION.test(part) || RESTRICTION.test(part) || CONDITION.test(unjoined(part))) return false; // a guard or a limit: the question decides (SEC-010)
+  if (limiting(part)) return false; // a guard or a limit: the question decides (SEC-010)
   const shared = sharedWords(part, said).length;
   return shared >= 2 && shared * 2 > distinct(meaningWords(part)).length;
 }
@@ -416,7 +423,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   const heard = new Set(messages.flatMap((message) => [...meaningWords(message)]));
   // Round 12: a part the user's message withdraws by name ("Forget the thousands-separator part") is theirs: never
   // carried, dropped without a question.
-  const withdrawn = oldClauses.filter((part) => messages.some((message) => liftNamesRule(message, part)));
+  const withdrawn = oldClauses.filter((part) => messages.some((message) => liftNamesRule(message, part))); // narrowed in supersedeRefusal
   const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal), fresh, heard, withdrawn, parts.map((part) => part.text), checks);
   if (refusal) return refusal;
   // The quote and the evidence are the user's new words alone; carried parts are in `text`, for the listener to compare.
@@ -430,8 +437,12 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
  * mention must be carried. One they speak about is the model's to decide, once a refusal has named it: left out, it
  * is dropped; carried, it is kept.
  */
-function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, withdrawn: readonly string[], pieces: string[], checks: RuleChecks): Resolved<LessonBody> | undefined {
+function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, named_: readonly string[], pieces: string[], checks: RuleChecks): Resolved<LessonBody> | undefined {
   const said = meaningWords(fresh.map((part) => part.text).join(" "));
+  // Withdrawn without a question: a part the user's message withdraws by name and their quoted words name too (two
+  // shared words). Never a guard or a limit: a message that withdraws something else names one on a shared word, so
+  // the two-way question decides it (SEC-031).
+  const withdrawn = named_.filter((part) => !limiting(part) && sharedWords(part, said).length >= 2);
   const named = (part: string) => checks.confirmed?.(target, [part]) ?? false;
   const speaks = (part: string, words: ReadonlySet<string>) => sharedWords(part, words).length >= Math.min(2, distinct(meaningWords(part)).length);
   const carriedParts = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)));

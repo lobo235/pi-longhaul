@@ -267,7 +267,8 @@ already sent is refused as a repeat, unless a change to a Lesson came after it. 
 without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
-A part is a sentence of the old rule, a `;`-separated piece of it, or one side of `, but` or `, and`; a part that opens with a
+A part is a sentence of the old rule, a `;`-separated piece of it, one side of `, but` or `, and`, or one piece of
+a stored `…` join; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
 when the new rule holds it as whole words, so nothing is dropped unnamed. A part is dropped only on the words the
@@ -278,7 +279,9 @@ user's (only a rule's parts are carried, never a gotcha's). A part they speak ab
 withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
 Left out, it is dropped; carried, it is kept, unless the quoted words restate it (two shared words and most of its
 own): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. So is a part
-the user's message withdraws by name ("forget the pytest allowance"). A guard (`never …`, `don’t …`) or a limit
+the user's message withdraws by name ("forget the pytest allowance") when their quoted words share two of its words,
+unless it is a guard or a limit. Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
+none. A guard (`never …`, `don’t …`) or a limit
 (`only …`, `unless …`, `after a review`) is never decided on shared words: it leaves only by that two-way question, by
 the user's words withdrawing it, or by a lift, so a model that
 answers it wrongly keeps a guard beside words that contradict it ("no jargon" beside "jargon is fine"), the failure
@@ -295,20 +298,23 @@ listener that does not answer turns these checks off.
 
 Any rule's quote, new or superseding, is stored as the user's whole sentences, so a `never`, an `only` or a list's
 heading in the forms below cannot be left out by quoting around it: each piece becomes its sentence, with the sentences
-next to it that govern it, the lead of an inline list it continues, and the headings of the list it is an item of. A
+next to it that govern it, the lead of an inline list it continues, and the headings of the list it is an item of (a
+piece's dangling `; and` is the model's cut and is dropped first). A
 sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobody`, `rather than` …) or a condition
 (`only`, `unless`, `except`, `if`, `when`, `until`, `after`, `before` …), or is a fragment: a word or two and a
-`never` or a restriction (`Never.`, `Not on Fridays.`, `Just for hotfixes.`), or a few words ending in `only`,
-`excepted` or `excluded` (`Hotfixes and docs only.`, `Release branches excepted.`). One before it governs it when it
+`never` or a restriction it opens on (`Never.`, `Not on Fridays.`, `Just for hotfixes.`, `Banned.`, `Nope.`), or up
+to three words ending in `only`, `excepted` or `excluded` (`Hotfixes and docs only.`, `Release branches excepted.`). One before it governs it when it
 is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
 (`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
-sentence above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any of the
-following on prod: run the migrations by hand. Restart nginx."). A list's heading is the paragraph above it (and up
+sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
+of the following on prod: run the migrations by hand. Restart nginx.", the colon at the end of its line or not). A list's heading is the paragraph above it (and up
 to two more above that, until one ends in `:`), without its markdown marks, and each parent item of a nested list; an
 indented line under an item is that item's wrap. A heading is the rule's text, never its evidence. Pieces of one
 message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?` (not after `e.g.`, `etc.`,
-`esp.` or a single letter), and at a line break before a list item (`-`, `*`, `–`, `1.`, `(1)`, `a)` …), a heading or
-a blank line, or after a line that ends one; inside a paragraph a line break is a wrap, and a `;` never ends one.
+`esp.` or a single letter), at a `;` outside quotes, parentheses and backticks (the clause after it is governed by the
+same walks: "Never on prod: a; b" and "a; or b" keep their `never`), and at a line break before a list item (`-`, `*`,
+`–`, `1.`, `(1)`, `a)`, `A.` …), a heading or a blank line, or after a line that ends one; inside a paragraph a line
+break is a wrap.
 Refused: a sentence longer than a Lesson, a governing sentence or inline lead that runs more than 2,000 characters past
 the quote, an item more than 20,000 characters below its heading, and a stored text over 2,000 characters. Out of
 reach, because this reads words, not meaning: a governing sentence in a phrasing not listed here, a narrative sentence
