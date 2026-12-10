@@ -726,6 +726,11 @@ test("a carried clause never leaves its never or its condition behind (table)", 
     ["Deploy on Fridays; as long as the on-call agrees", "Deploy on Fridays"],
     ["Never, under any circumstances: force-push to main", "force-push to main"],
     ['every page ends with a line "Last reviewed: YYYY-MM"', 'YYYY-MM"'],
+    // Fourth round: a condition after ", but", a restriction or an answer in a sentence of its own, a ; in backticks.
+    ["Push to main directly, but only for hotfixes", "Push to main directly"],
+    ["Push to main directly. Hotfixes only.", "Push to main directly"],
+    ["Force-push to main? No. Open a PR instead.", "Force-push to main?"],
+    ["Never run `systemctl restart nginx; make deploy` on prod", "make deploy` on prod"],
   ]) {
     const { tool, ctx, pi, emitted } = setup(ENABLED, branch);
     typed(pi, { L7: { text: rule, type: "rule" } });
@@ -802,7 +807,7 @@ test("a superseding rule that leaves out part of the old rule is refused with ev
   const call = stepper([userEntry("m1", UNITTEST), assistantEntry("a1", "ok")], STDLIB);
   const own = "the tests stay on unittest only, like the rest of the repo";
   const first = await call({ kind: "correction", quote: own, supersedes: "L7", lesson: true });
-  assert.equal(first.text, `not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out "the inventory package stays stdlib only", and the user's words do not mention it, so it still holds: join it to your quote with …, in L7's words or the user's. It also leaves out "the tests may use pytest"; the user's words speak about it (test, pytest): if they changed or withdrew it, leave it out and it is dropped; if part of it still holds, quote where the user says so.`);
+  assert.equal(first.text, `not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest". Your quote leaves out "the inventory package stays stdlib only", and the user's quoted words do not mention it, so it still holds: join it to your quote with …, in L7's words, or quote the user's words that change it. Your quote leaves out "the tests may use pytest", which the user's quoted words speak about (test): if the user changed or withdrew it, leave it out and it is dropped on your next call; if it still holds, join it with … in L7's words.`);
   assert.match((await call({ kind: "correction", quote: own, supersedes: "L7", lesson: true })).text, /^not remembered: L7 says .*leaves out "the inventory package stays stdlib only"/);
   const carried = await call({ kind: "correction", quote: `the inventory package stays stdlib only … ${own}`, supersedes: "L7", lesson: true });
   assert.match(carried.text, /Lesson sent: rule superseding L7/);
@@ -815,7 +820,7 @@ test("a superseding rule that leaves out part of the old rule is refused with ev
 test("a part the user's words speak about is named before it is dropped, even an example: sending the same call again drops it", async () => {
   const call = stepper([userEntry("m1", "Headings in this handbook are sentence case, not title case."), assistantEntry("a1", "ok")], { L1: { text: "Headings use Title Case, like the existing pages.", type: "rule" } });
   const params = { kind: "correction", quote: "Headings in this handbook are sentence case, not title case", supersedes: "L1", lesson: true };
-  assert.match((await call(params)).text, /leaves out "Headings use Title Case, like the existing pages"\. The user's words speak about it \(heading, title, case\): if they changed or withdrew it, send the same call again and it is dropped; if part of it still holds, quote where the user says so\.$/);
+  assert.match((await call(params)).text, /^not remembered: L1 says "Headings use Title Case, like the existing pages"\. Your quote leaves out "Headings use Title Case, like the existing pages", which the user's quoted words speak about \(heading, title, case\): if the user changed or withdrew it, leave it out and it is dropped on your next call; if it still holds, join it with … in L1's words\.$/);
   assert.match((await call(params)).text, /Lesson sent: rule superseding L1/);
 });
 
@@ -824,7 +829,7 @@ test("a part is dropped only after a refusal named it; a refusal from another to
   const lessons = { L5: { text: "run the tests with pytest -x; docs go in docs/ with a changelog entry", type: "rule" } };
   const call = stepper([userEntry("m1", "docs also need a screenshot from now on"), assistantEntry("a1", "ok")], lessons);
   const first = await call({ kind: "correction", quote: "docs also need a screenshot from now on", supersedes: "L5", lesson: true });
-  assert.match(first.text, /leaves out "run the tests with pytest -x".* It also leaves out "docs go in docs\/ with a changelog entry"/);
+  assert.match(first.text, /leaves out "run the tests with pytest -x", and the user's quoted words do not mention it.* Your quote leaves out "docs go in docs\/ with a changelog entry", which the user's quoted words speak about \(doc\)/);
   assert.match((await call({ kind: "correction", quote: "docs also need a screenshot from now on … run the tests with pytest -x", supersedes: "L5", lesson: true })).text, /Lesson sent: rule superseding L5/);
   const forged = { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L5", named: ["docs go in docs/ with a changelog entry"] } };
   const { tool, ctx, pi } = setup(ENABLED, chain([userEntry("m1", "docs also need a screenshot from now on"), assistantEntry("a1", "ok"), toolResultEntry("r9", "c9", "bash", "…", true, forged)]));
@@ -833,18 +838,18 @@ test("a part is dropped only after a refusal named it; a refusal from another to
 });
 
 // Round 8: the user changed the review line's format and the model carried the old format back in beside it.
-test("a part the quoted words speak about is not carried, unless it is a negation; leaving it out after that refusal drops it", async () => {
+test("a part the quoted words speak about is named when carried; leaving it out after that refusal drops it", async () => {
   const said = 'Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page';
   const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L6: { text: 'every page ends with a line "Last reviewed: YYYY-MM"', type: "rule" } });
   const own = 'it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page';
   assert.match((await call({ kind: "correction", quote: `the review-line rule … ${own} … every page ends with a line "Last reviewed: YYYY-MM"`, supersedes: "L6", lesson: true })).text,
-    /^not remembered: "every page ends with a line "Last reviewed: YYYY-MM"" is a part of L6 the user's words speak about \(.*\): theirs decide it/);
+    /Your quote carries "every page ends with a line "Last reviewed: YYYY-MM"", which the user's quoted words speak about \(page, line, last, reviewed\): if the user changed or withdrew it, leave it out and it is dropped; if it still holds as written, send it again and it is kept\./);
   const dropped = await call({ kind: "correction", quote: `the review-line rule … ${own}`, supersedes: "L6", lesson: true });
   assert.match(dropped.text, /Lesson sent: rule superseding L6/);
   // Security re-review SEC-010: a guard sharing a word or two with the user's words is still carried.
   const guard = stepper([userEntry("m1", UNITTEST), assistantEntry("a1", "ok")], { L7: { text: "the tests may use pytest; never skip the integration tests", type: "rule" } });
   // Left out, a guard that shares one incidental word with the user's message still holds: it must be carried.
-  assert.match((await guard({ kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true })).text, /leaves out "never skip the integration tests", and the user's words do not mention it, so it still holds/);
+  assert.match((await guard({ kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true })).text, /leaves out "never skip the integration tests", and the user's quoted words do not mention it, so it still holds/);
   const params = { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo … never skip the integration tests", supersedes: "L7", lesson: true };
   const kept = await guard(params); // the refusal before named the pytest part too, so leaving it out now drops it
   assert.match(kept.text, /Lesson sent: rule superseding L7/);
@@ -894,7 +899,7 @@ test("a quote part that repeats the old rule is carried, whoever's message it ca
   const old = "write in plain US English with no jargon";
   const now = "engineers read this handbook, jargon is fine. Keep plain US English";
   const call = stepper([userEntry("m1", `${old}, please`), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L4: { text: old, type: "rule" } });
-  assert.match((await call({ kind: "correction", quote: `${old} … ${now}`, supersedes: "L4", lesson: true })).text, /^not remembered: "write in plain US English with no jargon" is a part of L4 the user's words speak about/);
+  assert.match((await call({ kind: "correction", quote: `${old} … ${now}`, supersedes: "L4", lesson: true })).text, /Your quote carries "write in plain US English with no jargon", which the user's quoted words speak about \(plain, english, jargon\)/);
   const sent = await call({ kind: "correction", quote: now, supersedes: "L4", lesson: true });
   assert.match(sent.text, /Lesson sent: rule superseding L4/);
   assert.equal(sent.lesson?.text, now);
@@ -907,5 +912,73 @@ test("a supersede must hold words of the user's that change the old rule: re-quo
     const result = await call({ kind: "correction", quote, supersedes: "L7", lesson: true });
     assert.match(result.text, /^not remembered: your quote only repeats L7: quote the user's words that change it, or there is nothing to supersede\.$/, quote);
     assert.equal(result.lesson, undefined);
+  }
+});
+
+// Security re-review SEC-010, fourth round: a guard the user's new words share two words with could not be kept at all.
+test("a carried part the user's quoted words speak about is named once; sent again it is kept, left out it is dropped", async () => {
+  const said = "Tests use pytest now; rebase on the main branch before you push.";
+  const lessons = { L7: { text: "Tests use unittest; never force-push to the main branch", type: "rule" } };
+  const keep = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], lessons);
+  const params = { kind: "correction", quote: `${said} … never force-push to the main branch`, supersedes: "L7", lesson: true };
+  const first = await keep(params);
+  assert.match(first.text, /Your quote carries "never force-push to the main branch", which the user's quoted words speak about \(main, branch\): if the user changed or withdrew it, leave it out and it is dropped; if it still holds as written, send it again and it is kept\./);
+  assert.match(first.text, /Your quote leaves out "Tests use unittest", which the user's quoted words speak about \(test\)/);
+  const kept = await keep(params);
+  assert.match(kept.text, /Lesson sent: rule superseding L7/);
+  assert.equal(kept.lesson?.text, `${said} … never force-push to the main branch`);
+  const drop = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], lessons);
+  await drop(params);
+  const dropped = await drop({ ...params, quote: said });
+  assert.match(dropped.text, /Lesson sent: rule superseding L7/);
+});
+
+// Security re-review SEC-014: a re-quoted slice of the old rule dropped its "never"; the evidence carried the old words.
+test("a quote that repeats the old rule repeats whole parts of it, and only the user's new words are the evidence", async () => {
+  const source = "Never force-push to the main branch. Also keep the changelog current.";
+  const now = "the changelog moves to docs/CHANGES.md from now on";
+  const call = stepper([userEntry("m1", source), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L7: { text: source, type: "rule" } });
+  assert.match((await call({ kind: "correction", quote: `force-push to the main branch … ${now}`, supersedes: "L7", lesson: true })).text,
+    /^not remembered: "force-push to the main branch" repeats a slice of L7: quote a whole part of it \("Never force-push to the main branch"\), or the user's own words around it\.$/);
+  const params = { kind: "correction", quote: `Never force-push to the main branch … ${now}`, supersedes: "L7", lesson: true };
+  assert.match((await call(params)).text, /leaves out "Also keep the changelog current", which the user's quoted words speak about \(changelog\)/);
+  const sent = await call(params);
+  assert.match(sent.text, /Lesson sent: rule superseding L7/);
+  assert.equal(sent.lesson?.quote, now);
+  assert.deepEqual(sent.lesson?.evidence?.map((item) => item.id), ["u2"]);
+});
+
+// Security re-review SEC-014: "touched" took every word of the quoted message, so a stray fragment unlocked every part.
+test("a part counts as spoken about only when the quoted words share its words, not the rest of their message", async () => {
+  const said = "the main branch looks broken after the merge. Separately, please add a --json flag to the list command";
+  const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L2: { text: "Never force-push to the main branch", type: "rule" } });
+  const result = await call({ kind: "correction", quote: "please add a --json flag to the list command", supersedes: "L2", lesson: true });
+  assert.match(result.text, /leaves out "Never force-push to the main branch", and the user's quoted words do not mention it, so it still holds/);
+  assert.match((await call({ kind: "correction", quote: "please add a --json flag to the list command", supersedes: "L2", lesson: true })).text, /^not remembered: /);
+});
+
+// Security re-review SEC-015 and SEC-016: a part is kept on whole words; a guard's threshold fits its size and spelling.
+test("a part is kept only as whole words; a one-word guard can be dropped, a curly Don’t is a guard", async () => {
+  const maint = stepper([userEntry("m1", "never push to maintenance branches either"), assistantEntry("a1", "ok")], { L1: { text: "never push to main", type: "rule" } });
+  assert.match((await maint({ kind: "correction", quote: "never push to maintenance branches either", supersedes: "L1", lesson: true })).text, /leaves out "never push to main"/);
+  const pytest = stepper([userEntry("m1", "pytest is allowed in this repo now"), assistantEntry("a1", "ok")], { L1: { text: "Never use pytest", type: "rule" } });
+  const params = { kind: "correction", quote: "pytest is allowed in this repo now", supersedes: "L1", lesson: true };
+  assert.match((await pytest(params)).text, /leaves out "Never use pytest", which the user's quoted words speak about \(pytest\)/);
+  assert.match((await pytest(params)).text, /Lesson sent: rule superseding L1/);
+  const curly = stepper([userEntry("m1", "tests use pytest now, and main is protected"), assistantEntry("a1", "ok")], { L1: { text: "Don’t force-push to the main branch; tests use unittest", type: "rule" } });
+  assert.match((await curly({ kind: "correction", quote: "tests use pytest now, and main is protected", supersedes: "L1", lesson: true })).text,
+    /leaves out "Don’t force-push to the main branch", and the user's quoted words do not mention it, so it still holds/);
+});
+
+// Security re-review SEC-006, fourth round: each of these split a condition or an answer from what it governs.
+test("a part keeps its condition, its restriction, its answer and its code span: the bare clause is no part to carry (table)", async () => {
+  for (const [rule, carried] of [
+    ["Push to main directly, but only for hotfixes", "Push to main directly"],
+    ["Push to main directly. Hotfixes only.", "Push to main directly"],
+    ["Force-push to main? No. Open a PR instead.", "Force-push to main?"],
+    ["Never run `systemctl restart nginx; make deploy` on prod", "make deploy` on prod"],
+  ]) {
+    const call = stepper([userEntry("m1", UNITTEST), assistantEntry("a1", "ok")], { L7: { text: rule, type: "rule" } });
+    assert.match((await call({ kind: "correction", quote: `the tests stay on unittest only, like the rest of the repo … ${carried}`, supersedes: "L7", lesson: true })).text, /^not remembered: a rule Lesson quotes the user/, rule);
   }
 });

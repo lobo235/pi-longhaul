@@ -266,16 +266,19 @@ without `lesson: true` is answered with how to make it a Lesson, if it binds lat
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
 A part is a sentence of the old rule, a `;`-separated piece of it, or one side of `, but`; a part that opens with a
-condition (`only after …`, `except …`, `as long as …`) belongs to the one before, and a separator inside quotes is
-the quote's. A part counts as kept only when the new rule holds it word for word, so nothing is dropped unnamed. A
-part the user's words never mention still holds: the refusal says to join it to the quote with `…`, in its own words,
-as long as one part of the quote is still the user's (only a rule's parts are carried, never a gotcha's). A part
-their words speak about, they may have changed or withdrawn: once a refusal named it, leaving it out drops it; a guard
-(`never …`) counts as spoken about only on two shared words. A quote part that repeats the old rule word for word is
-carried, even when it is quoted from the user's own earlier message, and the quote must hold some words of the
-user's that change the rule. Carrying a part the user's new words speak about (two words or more) is refused: their
-words decide it. A listener that does not answer turns these
-checks off. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
+condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
+belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
+when the new rule holds it as whole words, so nothing is dropped unnamed. Whether the user speaks about a part is
+judged on the words the quote holds, not the rest of their message: a part those words never mention still holds,
+and the refusal says to join it to the quote with `…`, in its own words, as long as one part of the quote is still the
+user's (only a rule's parts are carried, never a gotcha's). A part they speak about, the user may have changed or
+withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
+Left out, it is dropped; carried, it is kept. A guard (`never …`, `don’t …`) counts as spoken about only on two
+shared words, or its one. A quote part that repeats the old rule, even from the user's own earlier message, is
+carried, and only as whole parts; the quote must hold words of the user's that change the rule, and only those are
+its `quote` and evidence. A listener that does not answer turns these checks off. Juxtaposition is out of reach: a
+model that frames a kept part with words of its own choosing ("You don't need to … run the e2e suite") is judged on
+words, not meaning; the listener's own check sees what it stores. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
 retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
 `supersedes` it. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees

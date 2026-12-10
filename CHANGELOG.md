@@ -33,12 +33,13 @@ entries and log event types. Rendered state text, prompt wording and section lay
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
   `longhaul:lesson-text` question, and refuses a new rule that leaves out a part of the old one (a sentence, a
-  `;`-separated piece, a side of `, but`) without naming it first. A part the user's words never mention must be
-  joined back with `…`, in its own words; one they speak about is dropped once a refusal named it. A part is never
-  split at a comma, a colon or a dash, so a carried part keeps its `never` and its condition, and a part the user's
-  new words speak about is not carried, nor is the old rule re-quoted from the user's earlier message beside the
-  words that changed it ("no jargon … jargon is fine"). A supersede that only repeats the old rule is refused.
-  `quote` stays the user's words alone. A listener that does not answer turns the check off.
+  `;`-separated piece, a side of `, but`) without naming it first. A part the user's quoted words never mention
+  must be joined back with `…`, in its own words. One they speak about is named, left out or carried, and the next
+  call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
+  it ("no jargon … jargon is fine") is put to the model before it goes. A part is never split at a comma, a colon or
+  a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
+  supersede that only repeats the old rule, or repeats a slice of it, is refused. `quote` and the evidence are the
+  user's new words alone. A listener that does not answer turns the check off.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
