@@ -1396,6 +1396,20 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
   let kept: string | undefined;
   for (let attempt = 0; attempt < 3 && !kept; attempt++) kept = (await guard({ kind: "correction", quote: `${other.replace(/\.$/, "")} … never deploy on Fridays to prod`, supersedes: "L7", lesson: true })).lesson?.text;
   assert.match(kept ?? "", /never deploy on Fridays to prod$/);
+  // SEC-051: the name must be this guard's, word for word, and its one object: otherwise the question decides.
+  for (const [name, old7, said, leave, carry] of [
+    ["K7", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-by-hand rule. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    ["K3", "Keep the summary short; no jargon in the summary", "Forget the no-jargon-in-tickets rule: tickets may use jargon. Keep the summary short.", "tickets may use jargon … Keep the summary short", "tickets may use jargon … Keep the summary short … no jargon in the summary"],
+    ["K1", "Write the docs in plain English with no jargon or emoji anywhere", "Forget the no-jargon rule: engineers read these docs. Keep plain English.", "engineers read these docs. Keep plain English", "engineers read these docs. Keep plain English … Write the docs in plain English with no jargon or emoji anywhere"],
+  ] as const) {
+    const left = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
+    const first = await left({ kind: "correction", quote: leave, supersedes: "L7", lesson: true });
+    assert.equal(first.lesson, undefined, `${name}: ${first.lesson?.text}`);
+    const keep = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
+    let text: string | undefined;
+    for (let attempt = 0; attempt < 3 && !text; attempt++) text = (await keep({ kind: "correction", quote: carry, supersedes: "L7", lesson: true })).lesson?.text;
+    assert.match(text ?? "", /(?:never deploy on Fridays|no jargon in the summary|no jargon or emoji anywhere)$/, `${name}b: ${text}`);
+  }
 });
 
 // Security re-review of ab6feb7 (SEC-049): word lists guessed wrong both ways about a sentence beside the quote that

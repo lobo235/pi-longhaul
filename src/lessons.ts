@@ -12,7 +12,7 @@ import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./creden
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
-import { liftNamesRule, stemsOf, withdrawsSomething } from "./store/lift-words.ts";
+import { liftNamesRule, stemsOf, withdrawsSomething, wordsOf as liftWordsOf } from "./store/lift-words.ts";
 import { NAMED_RULE } from "./store/lift-vocabulary.ts";
 import { type Governing, headingsAbove, LIST_ITEM, sentenceAround, type Span } from "./widen.ts";
 import type { ToolContext } from "./tool-context.ts";
@@ -438,11 +438,18 @@ const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part)
 function namesItsLimit(message: string, part: string): boolean {
   const limits = [...part.matchAll(new RegExp(NEGATION.source, "gi"))];
   if (limits.length !== 1 || RESTRICTION.test(part)) return false;
-  const object = /^[^\p{L}\p{N}]*([\p{L}\p{N}][\w'-]*)/u.exec(part.slice(limits[0].index! + limits[0][0].length).replace(/^\s+(?:a|an|the|any)\s+/i, " "))?.[1];
-  if (!object) return false;
-  const stem = stemsOf(object.toLowerCase())[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const after = part.slice(limits[0].index! + limits[0][0].length).replace(/^\s+(?:a|an|the|any)\s+/i, " ");
+  const found = /^[^\p{L}\p{N}]*([\p{L}\p{N}][\w'-]*)/u.exec(after);
+  // One object: "no jargon or emoji" is two limits under one "no" (SEC-051).
+  if (!found || /^\s*(?:[,/]|(?:or|and|nor)\b)\s*\S/i.test(after.slice(found[0].length))) return false;
+  const stem = stemsOf(found[1].toLowerCase())[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const named = new RegExp(String.raw`\b${limits[0][0].replace(/\s+/g, "[\\s-]+")}[\s-]+${stem}`, "i");
-  return [...message.matchAll(NAMED_RULE)].some((name) => named.test(name[0]));
+  const partStems = new Set(liftWordsOf(part).flatMap((word) => stemsOf(word)));
+  // The name is this guard's, word for word: "the never-deploy-by-hand rule" is not "never deploy on Fridays" (SEC-051).
+  return [...message.matchAll(NAMED_RULE)].some((name) => {
+    const at = named.exec(name[0]);
+    return at !== null && liftWordsOf(name[0].slice(at.index)).every((word) => NEGATION.test(word) || stemsOf(word).some((form) => partStems.has(form)));
+  });
 }
 /**
  * The user's words that put a word of a part that is no guard under a "no" or a "never" ("no panics" against "it may

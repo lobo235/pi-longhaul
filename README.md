@@ -287,7 +287,9 @@ guard, whose words they put under a `no` or a `never`, before them or after ("no
 against "it may panic on a read error") is asked about with those words, and kept when sent again. Dropped like a restated part is a part
 the user's message withdraws by name ("forget the pytest allowance") when their quoted words share two of its words,
 unless it is a guard or a limit; a guard too, when the message names it by its one limit, the negation joined to what
-it forbids ("Forget the no-jargon rule" for "… with no jargon", never "the staging-deploy rule" for "never deploy …"). Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
+it forbids, in the guard's own words ("Forget the no-jargon rule" for "… with no jargon"; never "the staging-deploy
+rule" or "the never-deploy-by-hand rule" for "never deploy on Fridays", nor "the no-jargon rule" for "no jargon or
+emoji"). Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
 none. A guard (`never …`, `don’t …`) or a limit
 (`only …`, `unless …`, `after a review`) is never decided on shared words: it leaves only by that two-way question, by
 the user's words withdrawing it, or by a lift, so a model that
