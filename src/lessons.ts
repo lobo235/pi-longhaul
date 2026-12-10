@@ -236,10 +236,13 @@ function partsAround(slice: string, oldRule: string): string[] {
  * the one before a quoted sentence that opens with "or", "nor" or another condition ("But only …"), and an inline list's
  * lead whose words before the colon hold a "never" or a restriction.
  */
+/** A one-off: "for this change only", "this time", "just once". It governs nothing beside it (round 15). */
+const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\bthis (?:time|once)\b|\bjust once\b/i;
 const GOVERNING: Governing = {
-  governs: (sentence) => { const lead = opening(sentence); return NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence); },
+  governs: (sentence) => {
+    if (ONE_OFF.test(sentence)) return false; const lead = opening(sentence); return NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence); },
   leadsIn: (sentence) => /:\s*$/.test(sentence) || fragment(sentence),
-  follows: (sentence) => CONDITION.test(unjoined(opening(sentence))), // "Or …", "But only …"; an "Also, …" is a rule of its own
+  follows: (sentence) => !ONE_OFF.test(sentence) && CONDITION.test(unjoined(opening(sentence))), // "Or …", "But only …"; an "Also, …" is a rule of its own
   limits: (lead) => NEGATION.test(lead) || RESTRICTION.test(lead),
 };
 const opening = (sentence: string) => sentence.trim().replace(/^[^\p{L}\p{N}]+/u, "");
@@ -249,6 +252,7 @@ const opening = (sentence: string) => sentence.trim().replace(/^[^\p{L}\p{N}]+/u
  * and preview only."). "lint before you commit" is an instruction of its own, and "Two rules: …, stdlib only" a lead.
  */
 function fragment(sentence: string): boolean {
+  if (/^\W*(?:also|plus|additionally)\b/i.test(sentence) || ONE_OFF.test(sentence)) return false; // a rule or a one-off of its own
   const size = distinct(meaningWords(sentence)).length, lead = unjoined(opening(sentence));
   if (size <= 2 && (NEGATION.test(sentence) || /\b(?:only|just|solely|exclusively|excepted|excluded)\b/i.test(sentence) || RESTRICTION.exec(lead)?.index === 0)) return true;
   return size <= 3 && !/:/.test(sentence) && /\b(?:only|excepted|excluded|aside)\W*$/i.test(sentence);
@@ -512,11 +516,14 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
   // Only a guard the quoted words mostly restate: one sharing a word with a message that withdraws something else is
   // not asked whether it was withdrawn (SEC-031).
   const asked = (part: string) => named(part) || named(`keep:${part}`); // asked either way, it is answered
-  const against = carriedParts.filter((part) => !decided.includes(part) && withdrawal.has(part) && mostlySaid(part, said) && !named(`keep:${part}`));
+  // Left out after that question, it is dropped: put back later beside a part a refusal named, it is no answer (round 15).
+  const stuck = carriedParts.filter((part) => !decided.includes(part) && withdrawal.has(part) && named(`drop:${part}`));
+  const against = carriedParts.filter((part) => !decided.includes(part) && !stuck.includes(part) && withdrawal.has(part) && mostlySaid(part, said) && !named(`keep:${part}`));
   const spoken = carriedParts.filter((part) => !decided.includes(part) && !against.includes(part) && !asked(part) && speaks(part, heard));
   const { touched, untouched } = droppedParts(oldParts.filter((part) => !withdrawn.includes(part)), pieces, said);
   const unnamed = touched.filter((part) => !asked(part));
-  if (!decided.length && !spoken.length && !against.length && !untouched.length && !unnamed.length) return undefined;
+  if (!decided.length && !spoken.length && !against.length && !stuck.length && !untouched.length && !unnamed.length) return undefined;
+  const answered = [...touched, ...untouched].filter((part) => withdrawal.has(part) && named(`keep:${part}`)).map((part) => `drop:${part}`);
   const listed = (list: string[]) => list.map((part) => `"${part.slice(0, 160)}"`).join(" and ");
   const words = (list: string[], from: ReadonlySet<string> = said) => [...new Set(list.flatMap((part) => sharedWords(part, from)))].filter((word, _, all) => !all.some((other) => other !== word && other.split("-").includes(word))).slice(0, 6).join(", ");
   const g = (list: string[]) => (list.length > 1 ? { it: "them", they: "they", holds: "hold", is: "are" } : { it: "it", they: "it", holds: "holds", is: "is" });
@@ -524,10 +531,11 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
     untouched.length && `Your quote leaves out ${listed(untouched)}, and the user's quoted words do not mention ${g(untouched).it}, so ${g(untouched).they} still ${g(untouched).holds}: join ${g(untouched).it} to your quote with …, in ${target}'s words, or quote the user's words that change ${g(untouched).it}.`,
     unnamed.length && `Your quote leaves out ${listed(unnamed)}, which the user's quoted words speak about (${words(unnamed)}): if the user changed or withdrew ${g(unnamed).it}, leave ${g(unnamed).it} out and ${g(unnamed).they} ${g(unnamed).is} dropped on your next call; if ${g(unnamed).they} still ${g(unnamed).holds}, join ${g(unnamed).it} with … in ${target}'s words.`,
     decided.length && `Your quote carries ${listed(decided)}, which the user's words speak about (${words(decided, heard)}): theirs decide ${g(decided).it}. Leave ${g(decided).it} out and ${g(decided).they} ${g(decided).is} dropped, or quote the user's words that keep ${g(decided).it}.`,
+    stuck.length && `Your quote carries ${listed(stuck)} again: asked whether the user's message withdraws ${g(stuck).it}, you left ${g(stuck).it} out, so ${g(stuck).they} ${g(stuck).is} dropped. Leave ${g(stuck).it} out; the user's own words keep what of ${g(stuck).it} still holds.`,
     against.length && `Your quote carries ${listed(against)}, which the user's message may withdraw ("${withdrawal.get(against[0])!.slice(0, 160)}"): if it does, leave ${g(against).it} out, and the user's own words keep what of ${g(against).it} still holds; if it does not, send ${g(against).it} again and ${g(against).they} ${g(against).is} kept.`,
     spoken.length && `Your quote carries ${listed(spoken)}, which the user's words speak about (${words(spoken, heard)}): if the user changed or withdrew ${g(spoken).it}, ${spoken.every((part) => touches(part, said)) ? `leave ${g(spoken).it} out and ${g(spoken).they} ${g(spoken).is} dropped` : `quote their words that say so, and leave ${g(spoken).it} out`}; if ${g(spoken).they} still ${g(spoken).holds} as written, send ${g(spoken).it} again and ${g(spoken).they} ${g(spoken).is} kept.`,
   ].filter(Boolean);
-  return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...unnamed, ...spoken, ...decided, ...against.map((part) => `keep:${part}`)] }; // an untouched part earns no drop credit (SEC-019)
+  return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...unnamed, ...spoken, ...decided, ...against.map((part) => `keep:${part}`), ...answered] }; // an untouched part earns no drop credit (SEC-019)
 }
 
 function obsoleteBody(params: LessonRequest, context: ToolContext, checks: RuleChecks): Resolved<LessonBody> {

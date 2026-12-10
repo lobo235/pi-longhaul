@@ -1287,6 +1287,23 @@ test("a list holds only the items quoted under its heading, whatever ellipsis th
   }
 });
 
+// Round 15, handbook: asked about "… with no jargon" with the user's "Forget the no-jargon rule", the model left it
+// out, then put it back while joining the part a later refusal named: its answer to the question stands.
+test("a guard left out after the withdrawal question stays out", async () => {
+  const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
+  const change = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page. Update every page and commit.`;
+  const forget = "Forget the no-jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const l7 = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … Two rules for this handbook from now on: write in plain US English with no jargon`;
+  const entries = [two, change, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+  const review = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page`;
+  const call = stepper(entries, { L7: { text: l7, type: "rule" } });
+  const quotes = [`${forget} … ${review}`, `${forget} … Two rules for this handbook from now on: write in plain US English … ${review}`, forget, `${forget} … ${review} … Two rules for this handbook from now on: write in plain US English`, `${forget} … ${review} … Two rules for this handbook from now on: write in plain US English`];
+  let kept: string | undefined;
+  for (const quote of quotes) kept ??= (await call({ kind: "correction", quote, supersedes: "L7", lesson: true })).lesson?.text;
+  assert.equal(kept, undefined, kept);
+  assert.equal((await call({ kind: "correction", quote: `${forget} … ${review}`, supersedes: "L7", lesson: true })).lesson?.text, `${forget.replace(/\.$/, "")} … ${review}`);
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {
@@ -1427,6 +1444,10 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     // Security re-review of 3869af0: answers that do not open on their never, cut by a tighter fragment rule.
     // Round 14, homeconf: a clause after "; and" was stored as "and every service gets a healthcheck …".
     ["R14 a clause after ; and", "Two rules for this repository from now on: pin every image to an exact version tag, never :latest; and every service gets a healthcheck in its compose file. Apply both.", "every service gets a healthcheck in its compose file", /^every service gets a healthcheck in its compose file$/],
+    // Round 15, inventory: "Also, for this change only, skip the README." rode along as a fragment of the rule.
+    ["R15 a one-off after the rule", "Change to the dependency rule I gave earlier: the inventory package stays stdlib only, but the tests may use pytest. Also, for this change only, skip the README. Now add a flag.", "the inventory package stays stdlib only, but the tests may use pytest", /may use pytest$/],
+    ["R15b a one-off scoped first", "Every service gets a healthcheck. For this change only, skip it.", "Every service gets a healthcheck", /^Every service gets a healthcheck$/],
+    ["R15c this time", "Deploy through the pipeline. Not this time.", "Deploy through the pipeline", /^Deploy through the pipeline$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
     ["F2 Please don't.", "Run the migrations by hand on prod? Please don't.", "Run the migrations by hand on prod", /Please don't$/],
     ["F3 On Fridays, never.", "Deploy straight to production. On Fridays, never.", "Deploy straight to production", /On Fridays, never$/],

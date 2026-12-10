@@ -290,7 +290,7 @@ the user's words withdrawing it, or by a lift, so a model that
 answers it wrongly keeps a guard beside words that contradict it ("no jargon" beside "jargon is fine"), the failure
 chosen over dropping a guard the user never withdrew. A guard the user's message withdraws by name and their quoted
 words mostly restate, carried anyway, is put to that question with the user's withdrawing words, even when it was asked
-about before in the other direction; sent again, it is kept. A guard counts as spoken about only on two shared words, or its
+about before in the other direction; sent again, it is kept, and left out, it stays out for that supersede. A guard counts as spoken about only on two shared words, or its
 one; a hyphenated word counts once however either side spelled it (`force-push`, `force push`). A piece of the quote
 that is a slice of the old rule, even from the user's own earlier message, is a carry: it becomes the old rule's whole
 parts it overlaps, in their words, so "deploy on Fridays without the on-call" from the user's story keeps the old
@@ -313,7 +313,9 @@ sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobod
 (`only`, `unless`, `except`, `if`, `when`, `until`, `after`, `before` …), or is a fragment: a word or two and a
 `never` or an `only` (`Never.`, `Absolutely not.`, `Fridays: never.`, `Hotfixes only, though.`, `Banned.`) or a
 condition it opens on (`Before a review.`), or up to three words ending in `only`, `excepted` or `excluded`
-(`Hotfixes and docs only.`, `Release branches excepted.`); `lint before you commit` is an instruction of its own. One before it governs it when it
+(`Hotfixes and docs only.`, `Release branches excepted.`); `lint before you commit` is an instruction of its own, and
+so is a sentence opening on `Also` or scoped to the task (`for this change only`, `this time`, `just once`), which
+governs nothing beside it. One before it governs it when it
 is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
 (`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
 sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
