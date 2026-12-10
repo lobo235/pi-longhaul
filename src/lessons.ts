@@ -12,7 +12,8 @@ import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./creden
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
-import { liftNamesRule, withdrawsSomething } from "./store/lift-words.ts";
+import { liftNamesRule, stemsOf, withdrawsSomething } from "./store/lift-words.ts";
+import { NAMED_RULE } from "./store/lift-vocabulary.ts";
 import { type Governing, headingsAbove, LIST_ITEM, sentenceAround, type Span } from "./widen.ts";
 import type { ToolContext } from "./tool-context.ts";
 
@@ -427,6 +428,20 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
 /** A guard or a limit: what it forbids or bounds leaves only by the two-way question, never on shared words. */
 const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part) || CONDITION.test(unjoined(part));
 /**
+ * The user's message names this guard by its one limit: "Forget the no-jargon rule" for "… with no jargon" (round 16),
+ * the negation joined to the word it forbids. A rule named on another word it shares ("the staging-deploy rule" for
+ * "never deploy on Fridays to prod") is no such name (SEC-031), and a guard with two limits keeps the other.
+ */
+function namesItsLimit(message: string, part: string): boolean {
+  const limits = [...part.matchAll(new RegExp(NEGATION.source, "gi"))];
+  if (limits.length !== 1 || RESTRICTION.test(part)) return false;
+  const object = /^[^\p{L}\p{N}]*([\p{L}\p{N}][\w'-]*)/u.exec(part.slice(limits[0].index! + limits[0][0].length).replace(/^\s+(?:a|an|the|any)\s+/i, " "))?.[1];
+  if (!object) return false;
+  const stem = stemsOf(object.toLowerCase())[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = new RegExp(String.raw`\b${limits[0][0].replace(/\s+/g, "[\\s-]+")}[\s-]+${stem}`, "i");
+  return [...message.matchAll(NAMED_RULE)].some((name) => named.test(name[0]));
+}
+/**
  * The user's words that put a word of a part that is no guard under a "no" or a "never" ("no panics" against "it may
  * panic on a read error", round 15), if any. A guard is never asked so.
  */
@@ -531,7 +546,7 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
   // Withdrawn without a question: a part the user's message withdraws by name and their quoted words name too (two
   // shared words). Never a guard or a limit: a message that withdraws something else names one on a shared word, so
   // the two-way question decides it (SEC-031).
-  const withdrawn = [...withdrawal.keys()].filter((part) => !limiting(part) && sharedWords(part, said).length >= 2);
+  const withdrawn = [...withdrawal].filter(([part, message]) => (!limiting(part) && sharedWords(part, said).length >= 2) || namesItsLimit(message, part)).map(([part]) => part);
   const named = (part: string) => checks.confirmed?.(target, [part]) ?? false;
   const speaks = (part: string, words: ReadonlySet<string>) => sharedWords(part, words).length >= Math.min(2, distinct(meaningWords(part)).length);
   const carriedParts = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)));

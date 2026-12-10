@@ -1207,7 +1207,7 @@ test("an old sentence of the rule is carried, whatever limit its other clause ho
   for (let attempt = 0; attempt < 3; attempt++) {
     const result = await call({ kind: "correction", quote, supersedes: "L8", lesson: true });
     assert.equal(result.lesson, undefined, result.lesson?.text);
-    assert.doesNotMatch(result.text, /theirs decide it/, result.text);
+    assert.doesNotMatch(/Your quote carries [^]*?theirs decide/.exec(result.text)?.[0] ?? "", /Last reviewed/, result.text); // the guard is (round 16), the review line never
     assert.match(result.text, /leaves out "Change to the review-line rule/);
   }
 });
@@ -1217,13 +1217,13 @@ test("an old sentence of the rule is carried, whatever limit its other clause ho
 test("a guard carried against the user's own withdrawal is questioned, and kept only when sent again", async () => {
   const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
   const change = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page. Update every page and commit.`;
-  const forget = "Forget the no-jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const forget = "Forget the jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English."; // names the rule, not its limit;
   const l7 = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … Two rules for this handbook from now on: write in plain US English with no jargon`;
   const entries = [two, change, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
   const carry = `engineers read this handbook, jargon is fine. Keep plain US English … Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … write in plain US English`;
   const leave = `engineers read this handbook, jargon is fine. Keep plain US English … Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page`;
   const asked = await stepper(entries, { L7: { text: l7, type: "rule" } })({ kind: "correction", quote: carry, supersedes: "L7", lesson: true });
-  assert.match(asked.text, /carries "Two rules for this handbook from now on: write in plain US English with no jargon", which the user's message may withdraw \("Forget the no-jargon rule I gave earlier/);
+  assert.match(asked.text, /carries "Two rules for this handbook from now on: write in plain US English with no jargon", which the user's message may withdraw \("Forget the jargon rule I gave earlier/);
   const call = stepper(entries, { L7: { text: l7, type: "rule" } });
   await call({ kind: "correction", quote: carry, supersedes: "L7", lesson: true });
   assert.doesNotMatch((await call({ kind: "correction", quote: leave, supersedes: "L7", lesson: true })).lesson?.text ?? "none", /no jargon|^none$/);
@@ -1292,7 +1292,7 @@ test("a list holds only the items quoted under its heading, whatever ellipsis th
 test("a guard left out after the withdrawal question stays out", async () => {
   const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
   const change = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page. Update every page and commit.`;
-  const forget = "Forget the no-jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const forget = "Forget the jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English."; // names the rule, not its limit;
   const l7 = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … Two rules for this handbook from now on: write in plain US English with no jargon`;
   const entries = [two, change, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
   const review = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page`;
@@ -1369,6 +1369,27 @@ test("a part the new words negate is asked about, and kept when sent again", asy
   assert.match((await asked({ kind: "correction", quote: "Update to the panic rule: no panics anywhere in this repo, cmd/ included … cmd/linkcheck is a dev tool: it may panic on a read error", supersedes: "L3", lesson: true })).text, /put under "no panics/);
   const inside = stepper([userEntry("m1", "Deploy on Fridays at noon."), assistantEntry("a1", "ok")], { L7: { text: "Hotfixes only; redeploy on Fridays at noon", type: "rule" } });
   assert.match((await inside({ kind: "correction", quote: "Deploy on Fridays at noon", supersedes: "L7", lesson: true })).text, /^not remembered: /);
+});
+
+// Round 16, handbook: "Forget the no-jargon rule" names the guard "… with no jargon" by its one limit; asked, the model
+// still sent it back beside "jargon is fine". A guard the user withdraws by its own limit is theirs, never kept.
+test("a guard the user withdraws by naming its limit is dropped, never kept", async () => {
+  const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both.`;
+  const forget = "Forget the no-jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const review = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page`;
+  const l6 = `${review} … Two rules for this handbook from now on: write in plain US English with no jargon`;
+  const entries = [two, `${review}. Update every page.`, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+  const call = stepper(entries, { L6: { text: l6, type: "rule" } });
+  const lead = forget.replace(/\.$/, "");
+  for (const quote of [`${lead} … ${review} … write in plain US English`, `${lead} … ${review} … write in plain US English with no jargon`, `${lead} … ${review} … Two rules for this handbook from now on: write in plain US English with no jargon`])
+    assert.equal((await call({ kind: "correction", quote, supersedes: "L6", lesson: true })).lesson, undefined, quote);
+  assert.equal((await call({ kind: "correction", quote: `${lead} … ${review}`, supersedes: "L6", lesson: true })).lesson?.text, `${lead} … ${review}`);
+  // A rule named on a word it shares with the guard is no withdrawal of the guard's limit (SEC-031).
+  const other = "Forget the staging-deploy rule I gave earlier: deploy to staging on Fridays whenever.";
+  const guard = stepper([userEntry("m1", other), assistantEntry("a1", "ok")], { L7: { text: "Staging deploys need a ticket … never deploy on Fridays to prod", type: "rule" } });
+  let kept: string | undefined;
+  for (let attempt = 0; attempt < 3 && !kept; attempt++) kept = (await guard({ kind: "correction", quote: `${other.replace(/\.$/, "")} … never deploy on Fridays to prod`, supersedes: "L7", lesson: true })).lesson?.text;
+  assert.match(kept ?? "", /never deploy on Fridays to prod$/);
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
