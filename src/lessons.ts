@@ -104,6 +104,27 @@ export type LessonTextQuery = { v: 1; id: string; text?: string; type?: string }
 /** What the listener said about a Lesson: its words and its type, each only if it knows them. */
 export type LessonLookup = (id: string) => { text?: string; type?: string } | undefined;
 
+/**
+ * Asked before a Lesson goes out: will the listener keep Lessons from this working directory? It answers in place,
+ * synchronously, like the text question: `kept: true`, or `kept: false` with a short `why`. Unanswered means no listener
+ * said, so the Lesson still goes out (a version-1 listener predates the question).
+ */
+export const LESSON_KEPT_CHANNEL = "longhaul:lesson-kept";
+export type LessonKeptQuery = { v: 1; cwd: string; kept?: boolean; why?: string };
+export type LessonKept = { kept: true } | { kept: false; why: string } | undefined;
+// The reason is shown to the model, so it is one short line whatever the listener wrote.
+const WHY_MAX = 160;
+
+export function askKept(emit: (channel: string, data: unknown) => void, cwd: string): LessonKept {
+  const query: LessonKeptQuery = { v: 1, cwd };
+  emit(LESSON_KEPT_CHANNEL, query);
+  if (query.kept === true) return { kept: true };
+  if (query.kept !== false) return undefined;
+  // Control, format, private-use and unassigned characters, variation selectors and the Hangul fillers render as nothing.
+  const why = typeof query.why === "string" ? query.why.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, WHY_MAX) : "";
+  return { kept: false, why: why || "the listener keeps no Lessons here" };
+}
+
 
 export type Resolved<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; target?: string; named?: string[] };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });

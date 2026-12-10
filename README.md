@@ -389,6 +389,15 @@ order, in the same tick). Leave both unset for a Lesson you do not hold or that 
 asks for anything else. An answer can make it refuse a call or let the model carry that rule's own parts forward; a
 listener should judge each change against the Lesson it holds.
 
+Before any Lesson goes out, and before a correction that is not one gets the nudge to make it one, Longhaul emits
+`longhaul:lesson-kept` with `{ "v": 1, "cwd": "/path/to/project" }` and reads it back the same way: a listener sets
+`kept` to `true` when it keeps Lessons from that working directory, or to `false` with a short `why` ("this folder has
+no wiki project") when it does not. On `false` nothing goes out and no slot of the cap is spent: a correction or dead
+end is remembered for the session as any remember would be, and the model is told why it was not sent; an `obsolete`
+or a lift of `L<n>` is refused. `why` reaches the model as one line of at most 160 characters. Unanswered, the Lesson
+still goes out, for a listener written before the question, and the model is told nothing confirmed it is kept.
+`true` is the listener's word only: one that answers `true` can still drop the Lesson later.
+
 ## Configuration
 
 Everything is optional. Configuration lives in `longhaul.json` in pi's agent dir (`~/.pi/agent/longhaul.json`,
@@ -591,7 +600,8 @@ Longhaul follows [Semantic Versioning](https://semver.org). The contract is:
 - the tool names `longhaul_remember` and `longhaul_recall` and their parameters;
 - the persisted entries (`compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
   `compaction-state.lesson`, the compaction details), including that an older transcript can still be resumed;
-- the `longhaul:lesson` event (version 1) and its fields, and the `longhaul:lesson-text` question (version 1);
+- the `longhaul:lesson` event (version 1) and its fields, and the `longhaul:lesson-text` and `longhaul:lesson-kept`
+  questions (version 1);
 - the log's event types.
 
 Removing or renaming any of these, or changing what it means, is a major version. The rendered state's text,

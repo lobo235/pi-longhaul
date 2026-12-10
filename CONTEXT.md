@@ -122,7 +122,8 @@ _Avoid_: memory, fact, note, learning
 **Lesson event**:
 The `longhaul:lesson` message on pi's event bus carrying one Lesson write, with its evidence resolved to text and
 where and when it was written (working directory, branch, commit, transcript). Where Lessons are kept, and how a
-later session sees them, is the listener's choice.
+later session sees them, is the listener's choice; before one goes out, Longhaul asks the listener whether it keeps
+Lessons from that working directory, so the agent is not told a Lesson was sent where nothing keeps one.
 _Avoid_: hook, webhook (Longhaul makes no call for it)
 
 **Supersede**:

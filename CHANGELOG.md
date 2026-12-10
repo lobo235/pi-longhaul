@@ -8,6 +8,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.6.0] - 2026-12-10
+
+### Added
+
+- Before a Lesson goes out, Longhaul asks the listener on `longhaul:lesson-kept` (version 1) whether it keeps Lessons
+  from that working directory. A listener that says no stops the Lesson: a correction or dead end is remembered for
+  the session as any remember would be, the model is told why it was not sent, and no slot of the cap is spent; an
+  `obsolete` or a lift of `L<n>` is refused. The listener's reason reaches the model as one line of at most 160
+  characters, stripped of invisible characters. Seen in design: a session in a folder with no wiki project was told "Lesson sent", and the
+  listener dropped it. A correction that is not a Lesson no longer gets the nudge to make it one where none is kept.
+  Unanswered, the Lesson still goes out, and the model is told nothing confirmed it is kept.
+
 ## [v1.5.1] - 2026-12-10
 
 ### Changed
