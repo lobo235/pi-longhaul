@@ -1491,6 +1491,11 @@ test("a step of the user's task is no rule", async () => {
   }
   const rule = stepper([userEntry("m1", "Then add the service. Never publish a port below 1024 except Caddy's."), assistantEntry("a1", "ok")], {});
   assert.equal((await rule({ kind: "correction", quote: "Never publish a port below 1024 except Caddy's", lesson: true })).lesson?.text, "Never publish a port below 1024 except Caddy's");
+  // A sentence that opens like a step but states a limit or "always" is a rule.
+  for (const said of ["Finally, never commit generated files", "Then always run make test before you push", "Next time, ask before you push to main", "After that, only deploy from CI"]) {
+    const call = stepper([userEntry("m1", `Rules for this repo. ${said}.`), assistantEntry("a1", "ok")], {});
+    assert.ok((await call({ kind: "correction", quote: said, lesson: true })).lesson?.text?.endsWith(said), said);
+  }
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the

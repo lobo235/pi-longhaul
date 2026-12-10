@@ -329,7 +329,7 @@ only`, `this time`, `just once`, `change any file for this`, `for this page only
 cannot tell whether that limit is for the change or for good, so it asks once: quoted too, it is kept; sent again
 without it, it is left out. A sentence so scoped that the model quotes itself (`Keep the table for this page only`) is asked
 about once too: a Lesson is read in later sessions, where "this" names nothing. A step of the task (`Then add Uptime Kuma …`,
-opening on `then`, `next`, `afterwards` or `finally`) is never a rule. One before it governs it when it
+opening on `then`, `next`, `afterwards` or `finally`, with no limit or `always` in it) is never a rule. One before it governs it when it
 is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
 (`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
 sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
