@@ -98,7 +98,7 @@ export type LessonLookup = (id: string) => { text?: string; type?: string } | un
 
 const COMMON = new Set("about after again also always before both but can does each every from gave give goes have here into just keep like more must need never none not now only over said same says should some stay still such than that the their them then there these they this those under until used uses want when where which while will with without would your".split(" "));
 /** The words that carry a rule's meaning: four letters or more, not common, a plural or third-person -s folded. */
-const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? []).filter((word) => !COMMON.has(word)).map((word) => word.replace(/ies$/, "y").replace(/(?<=[^s])s$/, "")).filter((word) => !COMMON.has(word)));
+const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? []).flatMap((word) => [word, ...(word.includes("-") ? word.split("-").filter((piece) => piece.length >= 4) : [])]).filter((word) => !COMMON.has(word)).map((word) => word.replace(/ies$/, "y").replace(/(?<=[^s])s$/, "")).filter((word) => !COMMON.has(word)));
 
 /**
  * The parts of a rule that can be carried on their own: its sentences, its ;-separated parts, and the two sides of
@@ -129,18 +129,6 @@ const NEGATION = /\b(?:never|not|no|nor|without|cannot|avoid|forbidden|do not|mu
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 const within = (outer: string, inner: string) => wordsOf(outer).includes(wordsOf(inner));
 /** Whether `text` is whole parts of a rule, one or several in a row: a slice of one can leave its "never" behind. */
-function wholeParts(parts: readonly string[], text: string): boolean {
-  const joinless = (words: string) => wordsOf(words).replace(/ (?:but|and)(?= )/g, "").trim(); // partsOf drops the "but" between parts
-  const want = joinless(text);
-  const seq = parts.map(joinless);
-  const all = ` ${seq.join(" ")} `;
-  // Where each part starts and ends in `all`: a match must begin at one start and finish at one end (linear, SEC-018).
-  const starts = new Set<number>(), ends = new Set<number>();
-  seq.reduce((at, words) => (starts.add(at), ends.add(at + words.length), at + words.length + 1), 1);
-  for (let at = all.indexOf(` ${want} `); want && at >= 0; at = all.indexOf(` ${want} `, at + 1)) if (starts.has(at + 1) && ends.has(at + 1 + want.length)) return true;
-  return false;
-}
-
 /**
  * The user's sentence around a quoted part, when it holds a "never" or a restriction the quote leaves out: quoting
  * "force-push to the main branch" from "Never force-push to the main branch" turns their guard into a permission
@@ -294,6 +282,12 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
   const missing = parts.filter((part) => !pieces.some((piece) => within(piece, part)));
   return { touched: missing.filter((part) => touches(part, said)), untouched: missing.filter((part) => !touches(part, said)) };
 }
+function restates(part: string, said: ReadonlySet<string>): boolean {
+  const guard = NEGATION.exec(part);
+  if (guard) return said.has([...meaningWords(part.slice(guard.index + guard[0].length))][0] ?? "");
+  const shared = sharedWords(part, said).length;
+  return shared >= 2 && shared * 2 > meaningWords(part).size;
+}
 const touches = (part: string, said: ReadonlySet<string>) => sharedWords(part, said).length >= (NEGATION.test(part) ? Math.min(2, meaningWords(part).size) : 1);
 const sharedWords = (part: string, said: ReadonlySet<string>) => [...meaningWords(part)].filter((word) => said.has(word));
 
@@ -337,9 +331,6 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   // Round 9: the old rule re-quoted from the user's own earlier message is carried too, whoever's words it was once,
   // and as whole parts only, like any carried part: a slice can leave its "never" behind (security re-review SEC-014).
   const repeated = (part: QuotedPart) => Boolean(part.ordinal) && oldRule !== undefined && within(oldRule, part.text);
-  const slice = parts.find((part) => repeated(part) && !wholeParts(oldClauses, part.text));
-  const whole = slice && oldClauses.find((part) => within(part, slice.text));
-  if (slice) return fail(`"${slice.text.slice(0, 160)}" repeats a slice of ${supersedes}: quote a whole part of it${whole ? ` ("${whole.slice(0, 160)}")` : ""}, or the user's own words around it.`);
   const fresh = parts.filter((part) => part.ordinal && !repeated(part));
   if (oldRule && !fresh.length) return fail(`your quote only repeats ${supersedes}: quote the user's words that change it, or there is nothing to supersede.`);
   // A carry is questioned on everything the user's messages say (round 10); a drop is allowed only on the words quoted.
@@ -360,19 +351,25 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
 function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, pieces: string[], checks: RuleChecks): Resolved<LessonBody> | undefined {
   const said = meaningWords(fresh.map((part) => part.text).join(" "));
   const named = (part: string) => checks.confirmed?.(target, [part]) ?? false;
-  const spoken = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)) && !named(part) && sharedWords(part, heard).length >= Math.min(2, meaningWords(part).size));
+  const speaks = (part: string, words: ReadonlySet<string>) => sharedWords(part, words).length >= Math.min(2, meaningWords(part).size);
+  const carriedParts = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)));
+  // The user's quoted words restate it, or name what a guard forbids: theirs decide it, and naming it earns no keep
+  // (round 11: "no jargon" was kept beside "jargon is fine"). Otherwise a question, answered by sending it again.
+  const decided = carriedParts.filter((part) => restates(part, said));
+  const spoken = carriedParts.filter((part) => !decided.includes(part) && !named(part) && speaks(part, heard));
   const { touched, untouched } = droppedParts(oldParts, pieces, said);
   const unnamed = touched.filter((part) => !named(part));
-  if (!spoken.length && !untouched.length && !unnamed.length) return undefined;
+  if (!decided.length && !spoken.length && !untouched.length && !unnamed.length) return undefined;
   const listed = (list: string[]) => list.map((part) => `"${part.slice(0, 160)}"`).join(" and ");
-  const words = (list: string[], from: ReadonlySet<string> = said) => [...new Set(list.flatMap((part) => sharedWords(part, from)))].slice(0, 6).join(", ");
+  const words = (list: string[], from: ReadonlySet<string> = said) => [...new Set(list.flatMap((part) => sharedWords(part, from)))].filter((word, _, all) => !all.some((other) => other !== word && other.split("-").includes(word))).slice(0, 6).join(", ");
   const g = (list: string[]) => (list.length > 1 ? { it: "them", they: "they", holds: "hold", is: "are" } : { it: "it", they: "it", holds: "holds", is: "is" });
   const sentences = [
     untouched.length && `Your quote leaves out ${listed(untouched)}, and the user's quoted words do not mention ${g(untouched).it}, so ${g(untouched).they} still ${g(untouched).holds}: join ${g(untouched).it} to your quote with …, in ${target}'s words, or quote the user's words that change ${g(untouched).it}.`,
     unnamed.length && `Your quote leaves out ${listed(unnamed)}, which the user's quoted words speak about (${words(unnamed)}): if the user changed or withdrew ${g(unnamed).it}, leave ${g(unnamed).it} out and ${g(unnamed).they} ${g(unnamed).is} dropped on your next call; if ${g(unnamed).they} still ${g(unnamed).holds}, join ${g(unnamed).it} with … in ${target}'s words.`,
+    decided.length && `Your quote carries ${listed(decided)}, which the user's words speak about (${words(decided)}): theirs decide ${g(decided).it}. Leave ${g(decided).it} out and ${g(decided).they} ${g(decided).is} dropped, or quote the user's words that keep ${g(decided).it}.`,
     spoken.length && `Your quote carries ${listed(spoken)}, which the user's words speak about (${words(spoken, heard)}): if the user changed or withdrew ${g(spoken).it}, ${spoken.every((part) => touches(part, said)) ? `leave ${g(spoken).it} out and ${g(spoken).they} ${g(spoken).is} dropped` : `quote their words that say so, and leave ${g(spoken).it} out`}; if ${g(spoken).they} still ${g(spoken).holds} as written, send ${g(spoken).it} again and ${g(spoken).they} ${g(spoken).is} kept.`,
   ].filter(Boolean);
-  return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...unnamed, ...spoken] }; // an untouched part earns no drop credit (SEC-019)
+  return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...unnamed, ...spoken, ...decided] }; // an untouched part earns no drop credit (SEC-019)
 }
 
 function obsoleteBody(params: LessonRequest, context: ToolContext, checks: RuleChecks): Resolved<LessonBody> {

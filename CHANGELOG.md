@@ -36,9 +36,10 @@ entries and log event types. Rendered state text, prompt wording and section lay
   `;`-separated piece, a side of `, but`) without naming it first. A part the user's quoted words never mention
   must be joined back with `…`, in its own words. One they speak about (a carried one: anywhere in their message) is named, left out or carried, and the next
   call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
-  it ("no jargon … jargon is fine") is put to the model before it goes. A part is never split at a comma, a colon or
+  it is put to the model before it goes; one the quoted words restate, or a guard whose forbidden word they name
+  ("no jargon … jargon is fine"), is theirs to decide and is never kept. A part is never split at a comma, a colon or
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
-  supersede that only repeats the old rule, or repeats a slice of it, is refused. `quote` and the evidence are the
+  supersede that only repeats the old rule is refused. `quote` and the evidence are the
   user's new words alone. A listener that does not answer turns the check off.
 - **A rule's quote keeps the user's `never` and its conditions.** A quote that starts after the user's "never", or ends
   before their "only after a review", in the same sentence, is refused with the sentence to quote whole, for every

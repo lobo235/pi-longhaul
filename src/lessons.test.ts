@@ -844,7 +844,7 @@ test("a part the quoted words speak about is named when carried; leaving it out 
   const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L6: { text: 'every page ends with a line "Last reviewed: YYYY-MM"', type: "rule" } });
   const own = 'it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page';
   assert.match((await call({ kind: "correction", quote: `the review-line rule … ${own} … every page ends with a line "Last reviewed: YYYY-MM"`, supersedes: "L6", lesson: true })).text,
-    /Your quote carries "every page ends with a line "Last reviewed: YYYY-MM"", which the user's words speak about \(page, line, last, reviewed\): if the user changed or withdrew it, leave it out and it is dropped; if it still holds as written, send it again and it is kept\./);
+    /Your quote carries "every page ends with a line "Last reviewed: YYYY-MM"", which the user's words speak about \(page, line, last, reviewed, yyyy\): theirs decide it\. Leave it out and it is dropped, or quote the user's words that keep it\./);
   const dropped = await call({ kind: "correction", quote: `the review-line rule … ${own}`, supersedes: "L6", lesson: true });
   assert.match(dropped.text, /Lesson sent: rule superseding L6/);
   // Security re-review SEC-010: a guard sharing a word or two with the user's words is still carried.
@@ -901,6 +901,9 @@ test("a quote part that repeats the old rule is carried, whoever's message it ca
   const now = "engineers read this handbook, jargon is fine. Keep plain US English";
   const call = stepper([userEntry("m1", `${old}, please`), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L4: { text: old, type: "rule" } });
   assert.match((await call({ kind: "correction", quote: `${old} … ${now}`, supersedes: "L4", lesson: true })).text, /Your quote carries "write in plain US English with no jargon", which the user's words speak about \(plain, english, jargon\)/);
+  // Round 11: offered "send it again and it is kept", the model kept "no jargon" beside "jargon is fine". A guard whose
+  // forbidden thing the user's words name is theirs to decide: sent again, it is refused again.
+  assert.match((await call({ kind: "correction", quote: `${old} … ${now}`, supersedes: "L4", lesson: true })).text, /Your quote carries "write in plain US English with no jargon".*theirs decide it/);
   const sent = await call({ kind: "correction", quote: now, supersedes: "L4", lesson: true });
   assert.match(sent.text, /Lesson sent: rule superseding L4/);
   assert.equal(sent.lesson?.text, now);
@@ -923,7 +926,7 @@ test("a carried part the user's quoted words speak about is named once; sent aga
   const keep = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], lessons);
   const params = { kind: "correction", quote: `${said} … never force-push to the main branch`, supersedes: "L7", lesson: true };
   const first = await keep(params);
-  assert.match(first.text, /Your quote carries "never force-push to the main branch", which the user's words speak about \(main, branch\): if the user changed or withdrew it, leave it out and it is dropped; if it still holds as written, send it again and it is kept\./);
+  assert.match(first.text, /Your quote carries "never force-push to the main branch", which the user's words speak about \(push, main, branch\): if the user changed or withdrew it, leave it out and it is dropped; if it still holds as written, send it again and it is kept\./);
   assert.match(first.text, /Your quote leaves out "Tests use unittest", which the user's quoted words speak about \(test\)/);
   const kept = await keep(params);
   assert.match(kept.text, /Lesson sent: rule superseding L7/);
@@ -935,16 +938,16 @@ test("a carried part the user's quoted words speak about is named once; sent aga
 });
 
 // Security re-review SEC-014: a re-quoted slice of the old rule dropped its "never"; the evidence carried the old words.
-test("a quote that repeats the old rule repeats whole parts of it, and only the user's new words are the evidence", async () => {
-  const source = "Never force-push to the main branch. Also keep the changelog current.";
-  const now = "the changelog moves to docs/CHANGES.md from now on";
-  const call = stepper([userEntry("m1", source), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L7: { text: source, type: "rule" } });
-  assert.match((await call({ kind: "correction", quote: `keep the changelog current … ${now}`, supersedes: "L7", lesson: true })).text,
-    /^not remembered: "keep the changelog current" repeats a slice of L7: quote a whole part of it \("Also keep the changelog current"\), or the user's own words around it\.$/);
-  const params = { kind: "correction", quote: `Never force-push to the main branch … ${now}`, supersedes: "L7", lesson: true };
-  assert.match((await call(params)).text, /leaves out "Also keep the changelog current", which the user's quoted words speak about \(changelog\)/);
+test("a quote may repeat part of the old rule from the user's earlier words; only the user's new words are the evidence", async () => {
+  // Round 11: refusing such a slice trapped the model for 16 calls; the never in its sentence is checked on its own.
+  const old = 'money is whole EUR now, no decimals, still with the thousands separator ("EUR 12,346")';
+  const now = 'Forget the thousands-separator part of the money rule: plain "EUR 12346" is easier to paste into the spreadsheet';
+  const call = stepper([userEntry("m1", `${old}.`), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L5: { text: old, type: "rule" } });
+  const params = { kind: "correction", quote: `money is whole EUR now, no decimals … ${now}`, supersedes: "L5", lesson: true };
+  assert.match((await call(params)).text, /leaves out "money is whole EUR now, no decimals, still with the thousands separator \("EUR 12,346"\)", which the user's quoted words speak about \(money, thousand, separator\)/);
   const sent = await call(params);
-  assert.match(sent.text, /Lesson sent: rule superseding L7/);
+  assert.match(sent.text, /Lesson sent: rule superseding L5/);
+  assert.equal(sent.lesson?.text, `money is whole EUR now, no decimals … ${now}`);
   assert.equal(sent.lesson?.quote, now);
   assert.deepEqual(sent.lesson?.evidence?.map((item) => item.id), ["u2"]);
 });

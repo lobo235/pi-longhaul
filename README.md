@@ -274,10 +274,12 @@ the rule they gave can leave out the "forget the pytest allowance" before it): a
 and the refusal says to join it to the quote with `…`, in its own words, as long as one part of the quote is still the
 user's (only a rule's parts are carried, never a gotcha's). A part they speak about, the user may have changed or
 withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
-Left out, it is dropped; carried, it is kept. A guard (`never …`, `don’t …`) counts as spoken about only on two
-shared words, or its one. A quote part that repeats the old rule, even from the user's own earlier message, is
-carried, and only as whole parts; the quote must hold words of the user's that change the rule, and only those are
-its `quote` and evidence. A part counts as kept only inside one piece of the quote, never across a `…`, and a part a
+Left out, it is dropped; carried, it is kept, unless the quoted words restate it (most of its words) or, for a guard,
+name what it forbids ("jargon is fine" beside "no jargon"): that part is theirs to decide, so carrying it is refused
+every time, and left out it is dropped. A guard (`never …`, `don’t …`) counts as spoken about only on two shared
+words, or its one; a hyphenated word counts as itself and as its parts (`thousands-separator`). A quote part that
+repeats the old rule, or a piece of it, even from the user's own earlier message, is carried; the quote must hold
+words of the user's that change the rule, and only those are its `quote` and evidence. A part counts as kept only inside one piece of the quote, never across a `…`, and a part a
 refusal said still holds earns no drop later. A listener that does not answer turns these checks off.
 
 Any rule's quote, new or superseding, may not leave a `never` or a restriction (`only`, `unless`, `except`, `if`,
