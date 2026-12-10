@@ -103,14 +103,14 @@ const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}
 
 /**
  * The parts of a rule that can be carried on their own: its sentences, its ;-separated parts, and the two sides of
- * ", but". Never a split at a comma, a colon or a dash, which bind a "never", a condition or an example to what it
+ * ", but" and of ", and" (round 12: two rules in one sentence were one part). Never a split at a comma, a colon or a dash, which bind a "never", a condition or an example to what it
  * governs (security re-reviews, 2026-12-10). A part that opens with a condition ("only …", "but only …", "except …"),
  * a short restriction ("Hotfixes only."), and one with no words of its own ("No."), belongs to the part before it; a separator inside
  * quotes or backticks is the quoted text's.
  */
 function partsOf(rule: string): string[] {
   const shielded = rule.replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, (span) => span.replace(/[;.!?,]/g, (char) => SHIELD[char]));
-  const pieces = shielded.split(/(\s*;\s*|(?<=[.!?])\s+(?=[A-Z"“`])|\s*,\s*(?=but\s))/);
+  const pieces = shielded.split(/(\s*;\s*|(?<=[.!?])\s+(?=[A-Z"“`])|\s*,\s*(?=(?:but|and)\s))/);
   const merged: string[] = [];
   for (let at = 0; at < pieces.length; at += 2) {
     const piece = pieces[at].trim().replace(/^(?:but|and)\s+/i, "");
@@ -143,11 +143,14 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
   const add = (part: QuotedPart) => order.some((entry) => typeof entry !== "string" && entry.text === part.text) || order.push(part);
   for (const part of asked) {
     if (!part.ordinal) { add(part); continue; }
-    if (oldRule && within(oldRule, part.text)) { partsAround(part.text, oldRule).forEach((text) => add({ text })); continue; }
     const message = userWords(context, part.ordinal);
     const found = message === undefined ? null : locate(part.text, message);
     if (!message || !found) return `"${part.text.slice(0, 160)}" is not in the user's message ${part.ordinal} as written: quote their words exactly.`;
     const sentence = sentenceAround(message, found.index, found.index + found[0].length, governs, leadsIn);
+    // A slice of the old rule is carried as its whole parts, unless the user's sentence around it adds a "never" or a
+    // limit those parts lack: then it is their new words (security re-review SEC-023: "Never push … anymore").
+    const around = oldRule && within(oldRule, part.text) ? partsAround(part.text, oldRule) : [];
+    if (around.length && sentence && !addsLimit(message.slice(sentence.start, sentence.end), around.join(" "))) { around.forEach((text) => add({ text })); continue; }
     const headings = sentence && headingsAbove(message, sentence.start);
     if (!sentence || !headings) return `the user's sentence around "${part.text.slice(0, 160)}" ${sentence ? "is too far below its list's heading" : "is longer than a Lesson"}: quote words from a shorter one.`;
     const item = LIST_ITEM.exec(message.slice(sentence.start, sentence.start + 16));
@@ -166,6 +169,14 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     // A sentence's closing period is dropped, as a quote leaves it; a ? or ! is kept, it can be what the words mean.
     return merged.map((span) => ({ ordinal: entry, text: message.slice(span.start, span.end).replace(/\s+/g, " ").trim().replace(/(?<!\.)[.;]$/, ""), heading: span.heading }));
   });
+}
+
+const LIMIT = new RegExp(`${NEGATION.source}|${RESTRICTION.source}`, "gi");
+const limitsOf = (text: string) => new Set([...text.toLowerCase().replace(/’/g, "'").matchAll(LIMIT)].map((match) => match[0]));
+/** Whether `sentence` holds a "never" or a restriction word that `parts` do not. */
+function addsLimit(sentence: string, parts: string): boolean {
+  const theirs = limitsOf(parts);
+  return [...limitsOf(sentence)].some((word) => !theirs.has(word));
 }
 
 /** The parts of `oldRule` (partsOf) that a slice of it overlaps, by their words' place in the rule. */

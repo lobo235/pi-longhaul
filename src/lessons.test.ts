@@ -1108,6 +1108,19 @@ test("a restriction part survives an honest carry, and a hyphenated word counts 
   assert.match((await fp1({ kind: "correction", quote: "Force push to your feature branches is fine; tests use pytest now", supersedes: "L7", lesson: true })).text, /leaves out "never force-push to main", and the user's quoted words do not mention it/, "FP1");
 });
 
+// Round 12, handbook: "write in plain US English with no jargon, and every page ends with a line …" was one part, so
+// changing the review line dropped plain English with it. ", and" between two rules is a part boundary, like ", but".
+test("two rules joined with \", and\" are two parts: changing one keeps the other", async () => {
+  const old = 'Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM"';
+  const now = 'Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page.';
+  const call = stepper([userEntry("m1", now), assistantEntry("a1", "ok")], { L4: { text: old, type: "rule" } });
+  const alone = await call({ kind: "correction", quote: now.replace(/\.$/, ""), supersedes: "L4", lesson: true });
+  assert.match(alone.text, /leaves out "Two rules for this handbook from now on: write in plain US English with no jargon", and the user's quoted words do not mention it/);
+  const joined = { kind: "correction", quote: `Two rules for this handbook from now on: write in plain US English with no jargon … ${now.replace(/\.$/, "")}`, supersedes: "L4", lesson: true };
+  const sent = (await call(joined)).lesson ?? (await call(joined)).lesson;
+  assert.match(sent?.text ?? "", /^Two rules for this handbook from now on: write in plain US English with no jargon … Change to the review-line rule/);
+});
+
 // Round 12, probe SL1 and the revised rule: a slice of the old rule quoted from the user's words is a carry. Widened to
 // the user's sentence it became narrative ("We had to deploy on Fridays without the on-call") and lost its "never", or
 // pulled back the part the user had since withdrawn, which then could never be left out.
@@ -1122,6 +1135,10 @@ test("a slice of the old rule quoted from the user's words is carried as the old
   const kept = await twice(revised, "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo");
   assert.equal(kept?.text, `the inventory package stays stdlib only … ${UNITTEST_SAID}`);
   assert.deepEqual(kept?.evidence?.map((item) => item.id), ["u2"]);
+  // Security re-review SEC-023 (PA2), the mirror: a slice whose sentence holds the user's own "never" is their new
+  // words, never a carry of the old permissive rule.
+  const pa2 = stepper([userEntry("m1", "Never push to main directly for hotfixes anymore."), assistantEntry("a1", "ok"), userEntry("m2", "Also, open a PR for every change."), assistantEntry("a2", "ok")], { L7: { text: "Push to main directly for hotfixes", type: "rule" } });
+  assert.equal((await twice(pa2, "push to main directly for hotfixes … open a PR for every change"))?.text, "Never push to main directly for hotfixes anymore … Also, open a PR for every change");
 });
 
 // Security re-reviews 2026-12-10, rounds 4-7: every probe that once got an inverted or broken rule through, kept as one
