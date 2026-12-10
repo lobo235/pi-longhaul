@@ -78,8 +78,28 @@ const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}./%-]+/g
 export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, body: LessonBody): string | undefined {
   if (body.action === "obsolete" || !body.text) return undefined;
   const mine = words(body.text);
-  return branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []))
-    .find((earlier) => earlier.action !== "obsolete" && earlier.type === body.type && earlier.text && words(earlier.text).includes(mine))?.text;
+  const sentHere = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []));
+  // A change names an L<n> this session cannot map to what it sent, so it may have retired anything sent before it.
+  const lastChange = sentHere.map((earlier) => earlier.action !== "record").lastIndexOf(true);
+  return sentHere.slice(lastChange + 1).find((earlier) => earlier.type === body.type && earlier.text && words(earlier.text).includes(mine))?.text;
+}
+
+/**
+ * A question to whatever keeps the project's Lessons (pi-lessons-wiki): it sets `text` in place, synchronously, when it
+ * knows the Lesson. Longhaul never fetches a Lesson itself; with no listener the text stays unknown.
+ */
+export const LESSON_TEXT_CHANNEL = "longhaul:lesson-text";
+export type LessonTextQuery = { v: 1; id: string; text?: string };
+export type LessonLookup = (id: string) => string | undefined;
+
+const COMMON = new Set("about after again also always before both but can does each every from have here into just keep more must never none not now only over same should some still such than that the their them then there these they this those under until used uses when where which while will with without would your".split(" "));
+/** The words that carry a rule's meaning: four letters or more, not common, a plural or third-person -s folded. */
+const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? []).filter((word) => !COMMON.has(word)).map((word) => word.replace(/(?<=[^s])s$/, "")));
+
+/** The words of the old rule a superseding quote leaves out, in the old rule's order. */
+function leftOut(old: string, quote: string): string[] {
+  const kept = meaningWords(quote);
+  return [...meaningWords(old)].filter((word) => !kept.has(word));
 }
 
 /** The words the user typed in message `ordinal`: a skill block in it is the skill author's text (security.md T2). */
@@ -88,7 +108,7 @@ function userWords(context: ToolContext, ordinal: string): string | undefined {
   return message && context.index.messageText(message.messageId);
 }
 
-type Resolved<T> = { ok: true; value: T } | { ok: false; error: string };
+type Resolved<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; target?: string };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
 /** `text` with the checkout's own path made relative, and a leading `cd` into it dropped: where it is checked out is this machine's. */
 const repoRelative = (text: string, cwd: string) => text.replace(new RegExp(`${cwd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[/\\s\`'")])`, "g"), ".").replace(/^cd\s+\.\/?\s*(?:&&|;)\s*/, "").replace(/(^|[\s`'"(=])\.\/(?=[A-Za-z_])/g, "$1");
@@ -174,7 +194,10 @@ function quotedParts(asked: string, context: ToolContext): Array<{ text: string;
   return parts.every((part) => part.ok) ? parts.map((part) => (part as { ok: true; quote: { text: string; ordinal: string } }).quote) : undefined;
 }
 
-function recordBody(params: LessonRequest, context: ToolContext, cwd: string): Resolved<LessonBody> {
+/** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */
+export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string) => boolean };
+
+function recordBody(params: LessonRequest, context: ToolContext, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
   const type = TYPE_OF[params.kind];
   const supersedes = params.supersedes?.trim() || undefined;
   if (supersedes && !LESSON_ID.test(supersedes)) return fail(notLessonId("supersedes", supersedes));
@@ -197,7 +220,15 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string): R
   // A rule: the words the correction itself is verified on, so a rule is only ever the user's.
   const parts = quotedParts((params.quote ?? params.text ?? "").trim(), context);
   if (!parts) return fail("a rule Lesson quotes the user: `quote` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …).");
+  const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
+  if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
   const quoted = parts.map((part) => part.text).join(" … ");
+  // Seen in every round (2026-12-10): a revision quoted alone, and the rest of the old rule was gone with it.
+  const old = supersedes && !checks.confirmed?.(supersedes) ? checks.lookup?.(supersedes) : undefined;
+  // A word the user's own message mentions, they addressed: kept or withdrawn ("forget the pytest allowance"), it is theirs.
+  const addressed = new Set(parts.flatMap((part) => [...meaningWords(userWords(context, part.ordinal) ?? part.text)]));
+  const dropped = old ? leftOut(old, quoted).filter((word) => !addressed.has(word)) : [];
+  if (dropped.length) return { ok: false, error: `${supersedes} says "${old!.slice(0, 300)}"; your quote leaves out ${dropped.slice(0, 8).join(", ")}. If part of ${supersedes} still holds, quote it too, joined with … to where the user said it. If the user's words replace all of ${supersedes}, send the same call again.`, code: "lesson-drops", target: supersedes };
   return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: parts.map((part) => ({ id: part.ordinal, kind: "user", text: part.text })), supersedes } };
 }
 
@@ -225,8 +256,8 @@ function liftBody(params: LessonRequest, context: ToolContext): Resolved<LessonB
 }
 
 /** The Lesson a call asks for, resolved and checked; the error says what to fix. */
-export function lessonBodyOf(params: LessonRequest, context: ToolContext, credentials: () => SpanCredentials, cwd: string): Resolved<LessonBody> {
-  const body = params.kind === "obsolete" ? obsoleteBody(params, context) : params.kind === "lift" ? liftBody(params, context) : recordBody(params, context, cwd);
+export function lessonBodyOf(params: LessonRequest, context: ToolContext, credentials: () => SpanCredentials, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
+  const body = params.kind === "obsolete" ? obsoleteBody(params, context) : params.kind === "lift" ? liftBody(params, context) : recordBody(params, context, cwd, checks);
   if (!body.ok) return body;
   const value = body.value;
   if (Math.max(value.text?.length ?? 0, value.quote?.length ?? 0) > LESSON_TEXT_MAX) return fail(`a Lesson is at most ${LESSON_TEXT_MAX} characters.`);

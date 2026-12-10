@@ -30,6 +30,7 @@ export function fakePi(options: { exec?: FakeExec } = {}): FakePi {
   const commands: FakePi["commands"] = new Map();
   const entryRenderers: FakePi["entryRenderers"] = new Map();
   const emitted: FakePi["emitted"] = [];
+  const listeners = new Map<string, Array<(data: unknown) => unknown>>();
   const pi = {
     registerEntryRenderer: (customType: string, renderer: unknown) => entryRenderers.set(customType, renderer),
     registerCommand: (name: string, command: { description?: string; handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, command),
@@ -38,7 +39,11 @@ export function fakePi(options: { exec?: FakeExec } = {}): FakePi {
     appendEntry: (customType: string, data: unknown) => entries.push({ customType, data }),
     getThinkingLevel: () => "off",
     exec: options.exec ?? (async () => ({ stdout: "", stderr: "", code: 0, killed: false })),
-    events: { emit: (channel: string, data: unknown) => emitted.push({ channel, data }), on: () => () => undefined },
+    // Synchronous, as pi's bus is (Node's EventEmitter): a listener that answers before its first await is heard.
+    events: {
+      emit: (channel: string, data: unknown) => { emitted.push({ channel, data }); for (const handler of listeners.get(channel) ?? []) void handler(data); },
+      on: (channel: string, handler: (data: unknown) => unknown) => { listeners.set(channel, [...(listeners.get(channel) ?? []), handler]); return () => undefined; },
+    },
   } as unknown as ExtensionAPI;
   const emit: FakePi["emit"] = async (event, payload, ctx) => {
     let result: unknown;

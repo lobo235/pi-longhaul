@@ -71,7 +71,7 @@ test("a dead end marked as a Lesson is remembered AND goes out on longhaul:lesso
   assert.deepEqual(entries.map((entry) => entry.customType), ["compaction-state.event", "compaction-state.lesson"]);
 });
 
-const sent = (emitted: Array<{ channel: string; data: unknown }>) => emitted.map((item) => item.data as Record<string, unknown>);
+const sent = (emitted: Array<{ channel: string; data: unknown }>) => emitted.filter((item) => item.channel === "longhaul:lesson").map((item) => item.data as Record<string, unknown>);
 const WHERE = { cwd: "/work/example", branch: "main", commit: SHA, transcriptId: "session-1", at: "2026-12-08T12:00:00.000Z" };
 
 test("a correction marked as a Lesson is a rule: its text is the user's verified words, and the message they came from is its evidence", async () => {
@@ -545,4 +545,75 @@ test("a rule may join the user's words from two messages with …: each part is 
   ]]);
   const spliced = await exec(tool, { kind: "correction", quote: "never add third-party dependencies … use pytest", lesson: true }, ctx);
   assert.match(spliced.content[0].text, /^not remembered: a rule Lesson quotes the user/);
+});
+
+/** A listener that knows the project's Lessons, as pi-lessons-wiki does: it answers `longhaul:lesson-text` in place. */
+const knowing = (pi: { events: { on: (channel: string, handler: (data: unknown) => unknown) => unknown } }, lessons: Record<string, string>) =>
+  pi.events.on("longhaul:lesson-text", (query) => { const asked = query as { id: string; text?: string }; if (lessons[asked.id]) asked.text = lessons[asked.id]; });
+
+/** u1 set the dependency rule (L7), u2 withdrew its pytest allowance. */
+function revisedRule() {
+  return chain([
+    userEntry("m1", "Change to the dependency rule I gave earlier: the inventory package stays stdlib only, but the tests may use pytest."),
+    assistantEntry("a1", "ok"),
+    userEntry("m2", "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo."),
+    assistantEntry("a2", "ok"),
+  ]);
+}
+
+// Seen in use (2026-12-10), in every round: "the tests stay on unittest only" superseded "the inventory package stays
+// stdlib only, but the tests may use pytest", and stdlib-only was gone. Only the listener holds L7's words.
+test("a rule that supersedes one is refused when it drops words of the old rule; the refusal quotes the old rule, and the same call again goes through", async () => {
+  const { tool, ctx, pi, emitted } = setup(ENABLED, revisedRule());
+  knowing(pi, { L7: "the inventory package stays stdlib only, but the tests may use pytest" });
+  const call = { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true };
+  const result = await exec(tool, call, ctx);
+  assert.equal(result.content[0].text, 'not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out inventory, package, stdlib. If part of L7 still holds, quote it too, joined with … to where the user said it. If the user\'s words replace all of L7, send the same call again.');
+  assert.deepEqual((result.details.rejection as { code: string; target: string }), { code: "lesson-drops", detail: result.content[0].text.slice("not remembered: ".length), target: "L7" });
+  assert.equal(sent(emitted.filter((item) => item.channel === "longhaul:lesson")).length, 0);
+  const joined = await exec(tool, { ...call, quote: "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo" }, ctx);
+  assert.match(joined.content[0].text, /Lesson sent: rule superseding L7/);
+});
+
+test("after that refusal, the same supersede sent again is taken as the user's words replacing all of the old rule", async () => {
+  const branch = [...revisedRule(), toolResultEntry("r9", "c9", "longhaul_remember", "not remembered: …", true, { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L7" } })];
+  const { tool, ctx, pi } = setup(ENABLED, branch);
+  knowing(pi, { L7: "the inventory package stays stdlib only, but the tests may use pytest" });
+  const result = await exec(tool, { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: rule superseding L7/);
+});
+
+test("with no listener that knows the old rule, a supersede is not checked for dropped words", async () => {
+  const { tool, ctx } = setup(ENABLED, revisedRule());
+  const result = await exec(tool, { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: rule superseding L7/);
+});
+
+// Seen in use (2026-12-10): 'it is "Reviewed: YYYY-MM-DD" now, with the full date' -- read alone, "it" names nothing.
+test("a rule quote that opens on a pronoun is refused: read alone, it names nothing", async () => {
+  const branch = chain([userEntry("m1", 'Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page.'), assistantEntry("a1", "ok")]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = await exec(tool, { kind: "correction", quote: 'it is "Reviewed: YYYY-MM-DD" now, with the full date', supersedes: "L5", lesson: true }, ctx);
+  assert.equal(result.content[0].text, 'not remembered: a Lesson is read on its own, where "it" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….');
+  assert.equal(sent(emitted).length, 0);
+});
+
+// Seen in use (2026-12-10): a session kept both of the user's standing rules for itself only, so no later session saw them.
+test("with Lessons on, a correction kept without the lesson flag is told how to keep it for later sessions too", async () => {
+  const { tool, ctx } = setup();
+  const result = await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo" }, ctx);
+  assert.match(result.content[0].text, /\nKept for this session only\. If this rule binds later sessions on this project too, send it again with `lesson: true`\.$/);
+  const off = setup('{"lessons":{"enabled":false}}');
+  assert.doesNotMatch((await exec(off.tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo" }, off.ctx)).content[0].text, /Kept for this session only/);
+});
+
+test("a rule sent before a later change to some Lesson can be sent again: the change may have retired it", async () => {
+  const said = "Two rules for this repo from now on: never add third-party dependencies, stdlib only; and lint before you commit.";
+  const lessonEntry = (id: string, data: Record<string, unknown>) => customEntry(id, "compaction-state.lesson", { v: 1, type: "rule", evidence: [{ id: "u1", kind: "user", text: "x" }], ...data });
+  const branch = chain([userEntry("m1", said), assistantEntry("a1", "ok"),
+    lessonEntry("l1", { action: "record", text: "never add third-party dependencies, stdlib only" }),
+    lessonEntry("l2", { action: "supersede", text: "the tests may use pytest", supersedes: "L5" })]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  await exec(tool, { kind: "correction", quote: "never add third-party dependencies, stdlib only", lesson: true }, ctx);
+  assert.equal(sent(emitted).length, 1);
 });

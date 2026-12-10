@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, lessonBodyOf, repeatOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest } from "./lessons.ts";
+import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -77,7 +77,7 @@ const LESSON_PARAMETERS = Type.Object({
   target: Type.Optional(Type.String({ description: "For lift: the correction id, e.g. R2, or a rule Lesson, e.g. L3. For obsolete: the Lesson id." })),
   lesson: Type.Optional(Type.Boolean({ description: "true: also keep this correction or dead end as a project Lesson, shown to every later session in this project." })),
   fix: Type.Optional(Type.String({ description: "For a dead-end Lesson: the C<n> of the command that worked instead." })),
-  supersedes: Type.Optional(Type.String({ description: "The Lesson this one replaces, e.g. L3." })),
+  supersedes: Type.Optional(Type.String({ description: "The Lesson this one replaces, e.g. L3. Your quote becomes the whole rule: join (with …) any part of L3 that still holds." })),
 });
 
 const lessonGuideline = (perSession: number) =>
@@ -116,7 +116,9 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
       });
       // A Lesson asked for on a kind that makes none (a decision, chiefly): say so, or the model thinks it sent one.
       const declined = config.lessons.enabled && marksLesson(params as LessonRequest) ? "\nnot sent as a Lesson: only a correction or a dead end can be one." : "";
-      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}`;
+      // Seen in use (2026-12-10): a session kept the user's standing rules for itself only; the next one never saw them.
+      const sessionOnly = config.lessons.enabled && outcome.ok && params.kind === "correction" && !marksLesson(params as LessonRequest) ? "\nKept for this session only. If this rule binds later sessions on this project too, send it again with `lesson: true`." : "";
+      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}${sessionOnly}`;
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
   });
@@ -158,8 +160,14 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   // A Lesson can cite any message on the branch, so the whole branch's credentials: a value shown as a credential
   // before a compaction is still one (security.md T3). Scanned only for a call that is otherwise a valid Lesson.
   const credentials = () => spanCredentials(branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])));
-  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd);
-  if (!body.ok) return refused(body.error, "lesson");
+  const lookup = (id: string) => {
+    const query: LessonTextQuery = { v: 1, id };
+    pi.events.emit(LESSON_TEXT_CHANNEL, query);
+    return typeof query.text === "string" ? query.text : undefined;
+  };
+  const confirmed = (target: string) => branch.some((entry) => entry.type === "message" && entry.message.role === "toolResult" && (entry.message as { details?: { rejection?: { code?: string; target?: string } } }).details?.rejection?.code === "lesson-drops" && (entry.message as { details?: { rejection?: { target?: string } } }).details?.rejection?.target === target);
+  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed });
+  if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target } } } : refused(body.error, "lesson");
   const repeat = repeatOf(branch, body.value);
   if (repeat) return refused(`this repeats a Lesson this session already sent ("${repeat.slice(0, 200)}"); it is kept once.`, "lesson-repeat");
   // The carrying write cites what the Lesson resolved to: a command named by its text is a C<n> there too.
