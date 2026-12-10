@@ -84,15 +84,20 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RANDOM_LOOKING = [/^\d{13,}$/, /^(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{13,}$/i, /^(?=[A-Za-z0-9_+/-]*[a-z])(?=[A-Za-z0-9_+/-]*[A-Z])(?=[A-Za-z0-9_+/-]*\d)[A-Za-z0-9_+/-]{16,}={0,2}$/];
 const DIGEST_PREFIX = /sha(?:1|224|256|384|512):$/i;
 
+const looksRandom = (token: string) => UUID.test(token) || RANDOM_LOOKING.some((shape) => shape.test(token));
+const PATH_START = /^["'`([]*(?:~\/|\.\.?\/|\/(?:home|Users|root|tmp|var|usr|opt|etc|srv|mnt|media|run|nix|private|Volumes|Library|workspaces?|app|data)\/)/;
+const PATH_CHARS = /^["'`([]*[\w.~@%+\/-]*$/;
 /**
- * A file path, once a quote or bracket before it is dropped: `~/`, `./`, `../`, or an absolute path under a usual top
- * directory. No base64 word starts so (`~` and `.` are not base64, and a root directory's name then `/` is no random
- * run), so a key that base64 starts with a slash is still one. A path with a digit and both cases, `/home/user42/dev/App`,
- * otherwise fits the base64 shape, and was redacted next to every credential word and learned as a span value (2026-12-10).
+ * A file path, not a value: it starts as one (`~/`, `./`, `../`, or a usual top directory, `/home/`), holds only path
+ * characters once a closing mark is dropped, and no segment of it is random-looking. A path with a digit and both cases,
+ * `/home/user42/dev/App`, otherwise fits the base64 shape, and was redacted next to every credential word and learned as
+ * a span value (2026-12-10). A secret that only starts like a path (`./Hunter2!xyz`, `/app/reset/<key>`) is still one.
  */
-const PATH = /^["'`([]*(?:~\/|\.\.?\/|\/(?:home|Users|root|tmp|var|usr|opt|etc|srv|mnt|media|run|nix|private|Volumes|Library|workspaces?|app|data)\/)/;
-export const isPathShaped = (token: string) => PATH.test(token);
-export const isRandomLooking = (token: string) => !isPathShaped(token) && (UUID.test(token) || RANDOM_LOOKING.some((shape) => shape.test(token)));
+export const isPathShaped = (token: string) => {
+  const bare = withoutTrailing(token, ",.;:)]}\"'`");
+  return PATH_START.test(bare) && PATH_CHARS.test(bare) && !bare.split("/").some(looksRandom);
+};
+export const isRandomLooking = (token: string) => !isPathShaped(token) && looksRandom(token);
 /** A token a credential could be: random-looking, or six characters or more with a digit. */
 export const isValueLike = (token: string) => isRandomLooking(token) || (token.length >= 6 && /\d/.test(token));
 /** A value a credential key holds: value-like, or opaque (twelve characters or more), never a path (`PWD=/home/app`); a word is a status ("token: missing"). A Bearer value must be value-like: "Bearer authentication" is prose. */

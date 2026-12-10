@@ -2018,3 +2018,30 @@ test("a credential refusal names the part that carries it, so the model cites an
   assert.doesNotMatch(result, new RegExp(token));
   assert.deepEqual(sent(emitted), []);
 });
+
+test("a credential the branch shows after an earlier Lesson call is still known at the next one: the scan of a growing branch never goes stale (review SEC-002)", async () => {
+  const { tool, emitted } = setup();
+  const text = "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps";
+  const first = session();
+  assert.match((await exec(tool, { kind: "dead-end", text, evidence: "E99", fix: "C2", lesson: true }, fakeCtx({ branch: first, cwd: "/work/example" }).ctx)).content[0].text, /^not remembered: E99/);
+  const later = chain([...first,
+    assistantEntry("a5", "read it", [{ name: "bash", arguments: { command: "cat deploy/app.env" } }]),
+    toolResultEntry("r5", "a5-t0", "bash", "DB_PASSWORD=Summer2024x", false),
+    assistantEntry("a6", "use it", [{ name: "bash", arguments: { command: "npm ci --legacy-peer-deps --db Summer2024x" } }]),
+    toolResultEntry("r6", "a6-t0", "bash", "added 12 packages", false),
+  ]);
+  const result = (await exec(tool, { kind: "dead-end", text: `${text} and the db flag`, evidence: "C1", fix: "C4", lesson: true }, fakeCtx({ branch: later, cwd: "/work/example" }).ctx)).content[0].text;
+  assert.match(result, /^not remembered: C4 \(the fix\) carries a credential/, result);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a cited run whose command says pipe is no pipe: the refusal still says a gotcha needs evidence", async () => {
+  const branch = chain([
+    userEntry("m1", "run the pipeline"),
+    assistantEntry("a1", "go", [{ name: "bash", arguments: { command: "npm run pipeline" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "done", false),
+  ]);
+  const { tool, ctx } = setup(ENABLED, branch);
+  const result = (await exec(tool, { kind: "dead-end", text: "the pipeline needs the lock first", evidence: "last command", fix: "C1", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: C1 \(`npm run pipeline`\) exited 0, so it shows no failure; a gotcha Lesson needs `evidence`/, result);
+});

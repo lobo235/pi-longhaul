@@ -165,13 +165,16 @@ export function notAFix(named: string, context: ToolContext): string {
 }
 
 /** Why `named` is not a failure a gotcha can cite, when the record can say: chiefly a pipe that exited 0 (2026-12-10). */
-export function notAFailure(named: string, context: ToolContext): string | undefined {
+/** The end of the pipe refusal, which a caller tells apart by it: the cited command's own text may say "pipe". */
+export const PIPE_HIDES = "a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.";
+
+export function notAFailure(named: string, context: ToolContext, carries: (text: string) => boolean = containsSecret): string | undefined {
   const id = namedId(named, context.ledger);
   if (!/^[CE]\d+$/.test(id)) return undefined;
   const record = context.ledger.commands.find((candidate) => candidate.id === id);
   if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} ${NOT_IN_RECORD}`;
   if (record?.lastExitCode !== 0) return undefined;
   // An alias or a command's text names the run it resolved to, so the model sees which run it cited.
-  const cited = named === id ? id : `${id} (\`${head(record.command)}\`)`;
-  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${cited} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${cited} exited 0, so it shows no failure.`;
+  const cited = named === id || carries(record.command) ? id : `${id} (\`${head(record.command)}\`)`;
+  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${cited} exited 0, so it shows no failure: ${PIPE_HIDES}` : `${cited} exited 0, so it shows no failure.`;
 }

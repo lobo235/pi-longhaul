@@ -46,3 +46,10 @@ test("liveLedger: runs in the kept window, which no compaction has recorded yet,
   assert.equal(ledger.errors.length, 1, "the kept run's error is citable too");
   assert.deepEqual(buildToolContext(branch).ledger, ledger);
 });
+
+test("liveLedger: a carried run is redacted again when it is read back, as a new run is, since a transcript is untrusted (review SEC-003)", () => {
+  const pin = "48" + "21";
+  const details = { compactor: "state", state: {}, caps: {}, ledger: { commands: [{ id: "C1", command: `ADMIN_PIN=${pin} make deploy-check`, lastExitCode: 0, runs: 1, failedThenSucceeded: false, lastSeenPass: 1 }], errors: [] }, narrative: {}, readFiles: [], modifiedFiles: [] };
+  const ledger = liveLedger(chain([userEntry("m1", "deploy"), compactionEntry("c1", details)]));
+  assert.deepEqual(ledger.commands.map((record) => [record.id, record.command]), [["C1", "<redacted>"]]);
+});

@@ -8,7 +8,7 @@
  */
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
-import { citable, cut, evidenceOf, gotchaProblem, notAFailure, notAFix, repoRelative } from "./lesson-gotcha.ts";
+import { citable, cut, evidenceOf, gotchaProblem, notAFailure, notAFix, PIPE_HIDES, repoRelative } from "./lesson-gotcha.ts";
 import { addsLimit, meaningWords, partsOf, quotedParts, sliceOf, userWords, widened } from "./lesson-quote.ts";
 import { limiting, supersedeRefusal } from "./lesson-supersede.ts";
 import { liftNamesRule, withdrawsSomething } from "./store/lift-words.ts";
@@ -151,8 +151,8 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     const named = /\bL\d+\b/.exec(text)?.[0];
     if (named) return fail(`a Lesson stands on its own: say what it teaches without naming ${named}, which can be retired later. To replace ${named}, pass \`supersedes: ${named}\`.`);
     const evidence = evidenceOf(evidenceId, context, { failed: true, error: true });
-    const why = evidence ? undefined : notAFailure(evidenceId, context);
-    if (!evidence) return fail(`${why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored).`}${citable(context, "failure", checks.carries)}`);
+    const why = evidence ? undefined : notAFailure(evidenceId, context, checks.carries);
+    if (!evidence) return fail(`${why?.endsWith(PIPE_HIDES) ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored).`}${citable(context, "failure", checks.carries)}`);
     const fixNamed = params.fix?.trim() ?? "";
     const fix = evidenceOf(fixNamed, context, { worked: true });
     if (!fix) return fail(`${notAFix(fixNamed, context)}a gotcha Lesson needs \`fix\`: the C<n> of the command or tool call that worked instead (exit 0, no error).${citable(context, "fix", checks.carries)}`);

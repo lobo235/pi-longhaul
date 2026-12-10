@@ -272,10 +272,10 @@ the session (a web page, a README, another agent's message) could try to plant a
   characters or more, never a path, and a number, count, version or date only as six digits and more under a key
   that says password in full, so `token: missing`, `tests pass: 120/120` and `e2e_pass: 1234567` stay), a value-like
   `Bearer` or `Basic` value, the password of a `user:pass@` URL (to the word's last `@`), or a random-looking value
-  (a UUID, hex from 20 characters, a long mixed-case run with digits; never a file path, `~/`, `./`, `../` or an
-  absolute one under a usual top directory, `/home/`, `/tmp/`, `/Users/`, though base64 allows its slashes: no base64
-  word starts so, and a key base64 starts with a slash is still one) starting within 40 characters after a
-  credential word; or when it is one of the span's credentials (`span-credentials.ts`): a whole value the span
+  (a UUID, hex from 20 characters, a long mixed-case run with digits; never a file path: one that starts as a path,
+  `~/`, `./`, `../` or a usual top directory such as `/home/`, holds only path characters and has no random-looking
+  segment, though base64 allows its slashes, so `./Hunter2!xyz`, `/app/reset/<key>` and a key base64 starts with a
+  slash are still values) starting within 40 characters after a credential word; or when it is one of the span's credentials (`span-credentials.ts`): a whole value the span
   itself showed as a credential, found however the summarizer wrapped it (quoted, bold, between dashes or curly
   quotes, after `=`, glued to a flag, in a login with or without a scheme: `app/x@db`, `app:x@db:5432`). The span's
   credentials come from everything the summarizer was shown: the span, the previous summary, a switchover's earlier

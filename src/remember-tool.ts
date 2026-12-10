@@ -88,6 +88,7 @@ type RememberDeps = { readConfig: ReadFileFn; now: () => Date };
 export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { readConfig: readConfigFile, now: () => new Date() }): void {
   // Read once: the schema is what the model was shown, so a config edit reaches it at the next start.
   const lessons = resolveStateConfig(deps.readConfig).lessons;
+  const credentialCache: CredentialCache = { count: 0, values: new Set() };
   pi.registerTool({
     name: REMEMBER_TOOL,
     label: "Remember",
@@ -106,7 +107,7 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
       const lessonCall = config.lessons.enabled && asksForLesson(params as LessonRequest);
       // Asked only where the answer changes the reply: a Lesson call, a marked item, or a rule the nudge would mark.
       const kept = config.lessons.enabled && (lessonCall || marksLesson(params as LessonRequest) || params.kind === "correction") ? askKept((channel, data) => pi.events.emit(channel, data), ctx.cwd) : undefined;
-      if (lessonCall && kept?.kept !== false) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal, kept === undefined);
+      if (lessonCall && kept?.kept !== false) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal, kept === undefined, credentialCache);
       if (lessonCall && kept?.kept === false && (params.kind === "obsolete" || params.kind === "lift")) return refused(`${kept.why}; no Lesson change is sent from here.`, "lesson-not-kept");
       const mapped = proposalOf(params as RememberParams);
       if ("error" in mapped) return { content: [{ type: "text", text: `not remembered: ${mapped.error}` }], details: { ok: false, remaining: undefined, rejection: { code: "schema", detail: mapped.error } } };
@@ -155,17 +156,37 @@ function commitCarrier(pi: ExtensionAPI, deps: RememberDeps, params: RememberPar
   return { ok: false, answer: { content: [{ type: "text", text: `${note}${formatRemember(outcome)}` }], details: { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } } };
 }
 
+type CredentialCache = { firstId?: string; lastId?: string; count: number; values: Set<string> };
+/** Rescanned behind the cached end, for a secret store's call that came before its output. */
+const CREDENTIAL_OVERLAP = 200;
+
+/**
+ * The branch's span credentials, rescanning only what was appended since the last call (and CREDENTIAL_OVERLAP before
+ * it): a branch only grows, and a whole scan of a long one took about 30 s on every Lesson call (2026-12-10). A branch
+ * that does not extend the cached one (a /tree move) is scanned whole.
+ * shortcut: a secret store's output more than CREDENTIAL_OVERLAP entries after its call is missed once cached; widen
+ * the overlap if a background read ever lands that late.
+ */
+function branchCredentials(cache: CredentialCache, branch: SessionEntry[]): Set<string> {
+  const grows = cache.count > 0 && branch.length >= cache.count && branch[0]?.id === cache.firstId && branch[cache.count - 1]?.id === cache.lastId;
+  const values = grows ? cache.values : new Set<string>();
+  const scanned = branch.slice(grows ? Math.max(0, cache.count - CREDENTIAL_OVERLAP) : 0);
+  for (const value of spanCredentials(scanned.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])))) values.add(value);
+  Object.assign(cache, { firstId: branch[0]?.id, lastId: branch.at(-1)?.id, count: branch.length, values });
+  return values;
+}
+
 const dropUndefined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
 
-async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal: AbortSignal | undefined, unconfirmed: boolean): Promise<ToolAnswer> {
+async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal: AbortSignal | undefined, unconfirmed: boolean, credentialCache: CredentialCache): Promise<ToolAnswer> {
   const branch = ctx.sessionManager.getBranch();
   const write = lessonWriteOf(params);
   const cap = config.lessons.perSession;
   const written = lessonsWritten(branch, write);
   if (written >= cap) return refused(write === "new" ? `this session has written its ${cap} new Lessons; do not retry.` : `this session has changed ${cap} Lessons; do not retry.`, "lesson-cap");
   // A Lesson can cite any message on the branch, so the whole branch's credentials: a value shown as a credential
-  // before a compaction is still one (security.md T3). Scanned only for a call that is otherwise a valid Lesson.
-  const credentials = () => spanCredentials(branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])));
+  // before a compaction is still one (security.md T3). Scanned for a Lesson call only, and incrementally (branchCredentials).
+  const credentials = () => branchCredentials(credentialCache, branch);
   const lookup = (id: string) => {
     const query: LessonTextQuery = { v: 1, id };
     pi.events.emit(LESSON_TEXT_CHANNEL, query);

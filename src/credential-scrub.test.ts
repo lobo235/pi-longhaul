@@ -343,3 +343,13 @@ test("a random word a credential names is still one when base64 starts it with a
     assert.ok(taintOf([output("t1", `secret: ${secret}`)]).size > 0, secret);
   }
 });
+
+test("a secret that only starts like a path is still one: the exemption holds path characters and no random segment (review SEC-001)", () => {
+  // Split so a secret scanner reading this file sees no key.
+  const resetToken = "Qm9vdHN0cmFw" + "S2V5MjAyNkFi";
+  assert.ok(taintOf([output("t1", "DB_PASSWORD=./Hunter2!xyzQ")]).has("Hunter2!xyzQ"));
+  assert.equal(scrubCredentials("log in with ./Hunter2!xyzQ", taintOf([output("t1", "DB_PASSWORD=./Hunter2!xyzQ")])).redacted, 1);
+  assert.equal(taintOf([call("t1", "vault kv get -field=password kv/app"), output("t1", "~/Tr0ub4dor&3x")]).size, 1);
+  assert.equal(taintOf([output("t1", "the staging db password is ~/Xq9!mm2Lz")]).size, 1);
+  assert.equal(scrubCredentials(`reset token: /app/reset/${resetToken}`).redacted, 1);
+});
