@@ -263,11 +263,12 @@ already sent is refused as a repeat, unless a change to a Lesson came after it. 
 without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new quote leaves out a clause of it, the call is refused with the clause named. A clause is split at `;`, `:`
-and dashes, and at a comma only before `but` or an example, so a list stays with its `never`; a clause with no words
+and dashes, and at a comma only before `but` or an example, so a list stays with its `never`, and never inside quotes; a clause with no words
 of its own (`Never:`) belongs to the next one, and one that opens with a condition (`except …`) to the one before. A
 whole clause of the old rule can be joined to the quote with `…` in its own words, as long as one part is still the
-user's; only a rule's clauses are carried, never a gotcha's. A clause the user's words mention, they may have
-withdrawn: sending the call again after a refusal that named it drops it. One their words never mention still holds,
+user's; only a rule's clauses are carried, never a gotcha's, and never one the user's words speak about: their
+words decide that clause, so it is dropped, or quoted from what they said. Sending the call again after a refusal
+that named such a clause drops it. One their words never mention still holds,
 and sending the call again does not drop it; nor does it drop a negated clause while another clause is carried. A
 clause that only gives an example (`like the existing pages`) need not be carried. A listener that does not answer turns this check off. When the
 listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user retires a rule, with a

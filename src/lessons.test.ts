@@ -797,6 +797,8 @@ test("a carried clause never leaves its never or its condition behind (table)", 
     ["Push to main only after review, except for hotfixes", "except for hotfixes"],
     ["never use mocks, fakes or stubs in these tests", "fakes or stubs in these tests"],
     ["never push to main; except for hotfixes", "except for hotfixes"],
+    ["Never, under any circumstances: force-push to main", "force-push to main"],
+    ['every page ends with a line "Last reviewed: YYYY-MM"', 'YYYY-MM"'],
   ]) {
     const { tool, ctx, pi, emitted } = setup(ENABLED, branch);
     typed(pi, { L7: { text: rule, type: "rule" } });
@@ -876,4 +878,31 @@ test("a machine change shown in the gotcha's text is named as the text's, not th
   const { tool, ctx } = setup(ENABLED, lintSession(".venv/bin/pip install -r requirements.txt"));
   const result = await exec(tool, { kind: "dead-end", text: "`pip install -r requirements.txt` fails: externally-managed-environment; the venv's pip works.", evidence: "C1", fix: "C2", lesson: true }, ctx);
   assert.match(result.content[0].text, /^not remembered: the text shows `pip install -r requirements.txt`, which changes this machine/);
+});
+
+// Round 8 (2026-12-10): the user changed the review line's format, and the model carried the old format back in, so
+// the stored rule asked for both. A clause the user's words speak about is theirs to decide, never carried.
+test("a clause the user's words speak about is not carried; leaving it out after that refusal drops it", async () => {
+  const said = 'Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page';
+  let branch = [userEntry("m1", said), assistantEntry("a1", "ok")];
+  const step = async (quote: string) => {
+    const { tool, ctx, pi, emitted } = setup(ENABLED, chain(branch));
+    typed(pi, { L6: { text: 'every page ends with a line "Last reviewed: YYYY-MM"', type: "rule" } });
+    const result = await exec(tool, { kind: "correction", quote, supersedes: "L6", lesson: true }, ctx);
+    branch = [...branch, toolResultEntry(`r${branch.length}`, `c${branch.length}`, "longhaul_remember", result.content[0].text, !result.details.ok, result.details)];
+    return { text: result.content[0].text, lesson: sent(emitted)[0] };
+  };
+  const own = 'it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page';
+  const carried = await step(`the review-line rule … ${own} … every page ends with a line "Last reviewed: YYYY-MM"`);
+  assert.match(carried.text, /^not remembered: "every page ends with a line "Last reviewed: YYYY-MM"" is a clause of L6 the user's words speak about \(.*\): theirs decide it/);
+  const dropped = await step(`the review-line rule … ${own}`);
+  assert.match(dropped.text, /Lesson sent: rule superseding L6/);
+  assert.equal(dropped.lesson?.text, `the review-line rule … ${own}`);
+});
+
+test("a dropped clause the user's words speak about is named with the words, and the refusal offers no carrying", async () => {
+  const { tool, ctx, pi } = setup(ENABLED, chain([userEntry("m1", 'money in reports is plain "EUR 12346" now, easier to paste'), assistantEntry("a1", "ok")]));
+  typed(pi, { L5: { text: 'in reports, money is whole EUR now, no decimals, still with the thousands separator ("EUR 12,346")', type: "rule" } });
+  const result = await exec(tool, { kind: "correction", quote: 'money in reports is plain "EUR 12346" now, easier to paste', supersedes: "L5", lesson: true }, ctx);
+  assert.match(result.content[0].text, /The user's words speak about it \(.*money.*\): if they changed or withdrew it, send the same call again and it is dropped; if part of it still holds, quote where the user says so\.$/);
 });

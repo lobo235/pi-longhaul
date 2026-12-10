@@ -33,7 +33,7 @@ entries and log event types. Rendered state text, prompt wording and section lay
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
   `longhaul:lesson-text` question, and refuses a quote that leaves out a clause of it, naming it. A whole clause of the old rule can be
-  joined to the quote with `…`, in its own words (a rule's clauses only, kept with their `never` or condition, and
+  joined to the quote with `…`, in its own words (a rule's clauses only, kept with their `never` or condition, never one the user's words speak about, and
   `quote` stays the user's words alone); sending the call again drops only a clause the user's words mention and a
   refusal named. A listener that does not answer turns the check off.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a

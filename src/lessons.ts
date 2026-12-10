@@ -107,7 +107,9 @@ const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}
  * no carried clause leaves its negation or its condition behind (security re-review, 2026-12-10).
  */
 function clausesOf(rule: string): string[] {
-  const pieces = rule.split(/(\s*[;:]\s*|\s+[—–]\s+|\s*,\s*(?=(?:but|like|as|such as|e\.g\.|for example|i\.e\.)\s))/i);
+  // A separator inside quotes ("Last reviewed: YYYY-MM") is the quoted text's, not a clause break (round 8).
+  const shielded = rule.replace(/"[^"]*"|“[^”]*”/g, (span) => span.replace(/[;:,—–]/g, (char) => SHIELD[char]));
+  const pieces = shielded.split(/(\s*[;:]\s*|\s+[—–]\s+|\s*,\s*(?=(?:but|like|as|such as|e\.g\.|for example|i\.e\.)\s))/i);
   const merged: string[] = [];
   for (let at = 0; at < pieces.length; at += 2) {
     const piece = pieces[at];
@@ -115,8 +117,10 @@ function clausesOf(rule: string): string[] {
     else if (merged.length && meaningWords(merged[merged.length - 1]).size === 0) merged[merged.length - 1] += pieces[at - 1] + piece;
     else merged.push(piece);
   }
-  return merged.map((clause) => clause.trim().replace(/^(?:but|and)\s+/i, "").replace(/[.!]+$/, "").trim()).filter(Boolean);
+  return merged.map((clause) => clause.replace(/[\uE000-\uE004]/g, (char) => UNSHIELD[char]).trim().replace(/^(?:but|and)\s+/i, "").replace(/[.!]+$/, "").trim()).filter(Boolean);
 }
+const SHIELD: Record<string, string> = { ";": "\uE000", ":": "\uE001", ",": "\uE002", "—": "\uE003", "–": "\uE004" };
+const UNSHIELD = Object.fromEntries(Object.entries(SHIELD).map(([char, stand]) => [stand, char]));
 const NEGATION = /\b(?:never|not|no|don't|do not|nor|without|cannot|can't|mustn't|must not|avoid)\b/i;
 /** A clause that only gives an example or a comparison: leaving it out changes no rule. */
 const EXAMPLE_CLAUSE = /^(?:like|as|such as|e\.g\.|for example|i\.e\.)(?:\s|$)/i;
@@ -236,9 +240,8 @@ function quotedParts(asked: string, context: ToolContext, carried: readonly stri
 }
 
 /** The old rule's clauses a superseding quote leaves out: ones the user's words touch, and ones they never mention. */
-function droppedClauses(clauses: readonly string[], quoted: string, mine: readonly QuotedPart[], carrying: boolean, context: ToolContext) {
+function droppedClauses(clauses: readonly string[], quoted: string, addressed: ReadonlySet<string>, carrying: boolean) {
   const kept = meaningWords(quoted);
-  const addressed = new Set(mine.flatMap((part) => [...meaningWords(userWords(context, part.ordinal!) ?? part.text)]));
   // While part of the old rule is carried, a negated clause left behind is always named: dropping it can invert the rest.
   const leftOut = (clause: string) => [...meaningWords(clause)].some((word) => !kept.has(word) && (!addressed.has(word) || (carrying && NEGATION.test(clause))));
   const missing = clauses.filter((clause) => !EXAMPLE_CLAUSE.test(clause) && leftOut(clause));
@@ -280,15 +283,28 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
   const quoted = parts.map((part) => part.text).join(" … ");
   const mine = parts.filter((part) => part.ordinal);
-  const dropped = oldRule ? droppedClauses(oldClauses, quoted, mine, mine.length < parts.length, context) : { touched: [], untouched: [] };
+  // A word the user's own message mentions, they addressed: kept, changed or withdrawn, it is theirs (round 5).
+  const addressed = new Set(mine.flatMap((part) => [...meaningWords(userWords(context, part.ordinal!) ?? part.text)]));
+  const spokenOf = (clause: string) => [...meaningWords(clause)].filter((word) => addressed.has(word));
+  // Round 8: the user changed the review line's format and the model carried the old format back in beside it. A
+  // clause the user's words speak about is theirs to decide: dropped, or quoted from what they said.
+  const spoken = parts.filter((part) => !part.ordinal && spokenOf(part.text).length).map((part) => oldClauses.find((clause) => sameClause(clause, part.text))!);
+  if (spoken.length) {
+    const [it, are] = spoken.length > 1 ? ["them", "are clauses"] : ["it", "is a clause"];
+    const words = [...new Set(spoken.flatMap(spokenOf))].slice(0, 6).join(", ");
+    return { ok: false, error: `${spoken.map((clause) => `"${clause.slice(0, 160)}"`).join(" and ")} ${are} of ${supersedes} the user's words speak about (${words}): theirs decide ${it}. Send the call without ${it} and ${it} ${spoken.length > 1 ? "are" : "is"} dropped, or quote what the user said about ${it}.`, code: "lesson-drops", target: supersedes, named: spoken };
+  }
+  const dropped = oldRule ? droppedClauses(oldClauses, quoted, addressed, mine.length < parts.length) : { touched: [], untouched: [] };
   // Seen in every round (2026-12-10): a revision quoted alone, and the rest of the old rule was gone with it. A clause the
   // user's words never mention still holds whatever the model says; one they touched, sending the call again can drop.
   const blocking = dropped.untouched.length ? dropped.untouched : checks.confirmed?.(supersedes!, dropped.touched) ? [] : dropped.touched;
   if (blocking.length) {
     const named = blocking.map((clause) => `"${clause.slice(0, 160)}"`).join(" and ");
     const [it, holds] = blocking.length > 1 ? ["them", "hold"] : ["it", "holds"];
-    const join = `join ${it} to your quote with …, in ${supersedes}'s words or the user's.`;
-    const why = dropped.untouched.length ? `, and the user's words do not mention ${it}, so ${it} still ${holds}: ${join}` : `. Unless the user withdrew ${it}, ${it} still ${holds}: ${join} If their words replace all of ${supersedes}, send the same call again.`;
+    const words = [...new Set(blocking.flatMap(spokenOf))].slice(0, 6).join(", ");
+    const why = dropped.untouched.length
+      ? `, and the user's words do not mention ${it}, so ${it} still ${holds}: join ${it} to your quote with …, in ${supersedes}'s words or the user's.`
+      : `. The user's words speak about ${it} (${words}): if they changed or withdrew ${it}, send the same call again and ${it} ${blocking.length > 1 ? "are" : "is"} dropped; if part of ${it} still holds, quote where the user says so.`;
     return { ok: false, error: `${supersedes} says "${oldRule!.slice(0, 300)}"; your quote leaves out ${named}${why}`, code: "lesson-drops", target: supersedes, named: blocking };
   }
   // The quote is the user's words alone; a carried clause is in `text`, for the listener to compare with the rule it holds.
