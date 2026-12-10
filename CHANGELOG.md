@@ -33,8 +33,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
   `longhaul:lesson-text` question, and refuses a new rule that leaves out a part of the old one (a sentence, a
-  `;`-separated piece, a side of `, but` or `, and`, a piece of a stored `…` join, a list heading with the items stored under
-  it, joined with `›`) without naming it first, and points a piece of a part to the whole part. A part the user's quoted words never mention
+  `;`-separated piece, a side of `, but` or `, and`, a piece of a stored `…` join, a list heading with the items quoted under
+  it, joined with `›`, a sentence after the list never among them, an ellipsis the user typed stored as `...`) without naming it first, and points a piece of a part to the whole part. A part the user's quoted words never mention
   must be joined back with `…`, in its own words. One they speak about (a carried one: anywhere in their message) is named, left out or carried, and the next
   call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
   it is put to the model before it goes; one the quoted words restate (two shared words and most of its own) is theirs

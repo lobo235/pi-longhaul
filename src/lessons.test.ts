@@ -1253,6 +1253,40 @@ test("a superseding rule's new words are not from a message older than the old r
   assert.doesNotMatch((await same({ kind: "correction", quote: `Update every page and commit … ${l7}`, supersedes: "L7", lesson: true })).text, /before the words L7 was sent with/);
 });
 
+// Security re-review of 012027d: a later sentence of the message joined the list's group (SEC-037), an ellipsis the
+// user typed split a list or hid it from the shield (SEC-038), and two items of one list failed the carrier (SEC-039).
+test("a list holds only the items quoted under its heading, whatever ellipsis the user typed", async () => {
+  const list = "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours";
+  const record = async (message: string, quote: string) => {
+    const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", message), assistantEntry("a1", "ok")]));
+    const result = await exec(tool, { kind: "correction", quote, lesson: true }, ctx);
+    return (sent(emitted)[0]?.text as string | undefined) ?? result.content[0].text;
+  };
+  assert.equal(await record(list, "run migrations by hand … restart nginx during business hours"), "Never do these on prod: › run migrations by hand › restart nginx during business hours", "T10");
+  assert.equal(await record(`${list}\n\nKeep the WAF enabled on every host.`, "run migrations by hand … Keep the WAF enabled on every host"), "Never do these on prod: › run migrations by hand … Keep the WAF enabled on every host", "T5b");
+  assert.equal(await record(`${list}\n\nSome context first.\n\nMore context.\n\nRotate the backup keys every Monday.`, "restart nginx during business hours … Rotate the backup keys every Monday"), "Never do these on prod: › restart nginx during business hours … Rotate the backup keys every Monday", "T5d");
+  const now = "Run migrations on prod only from the deploy box from now on.";
+  const hostile: Array<[string, string, string, RegExp]> = [
+    ["T3b", "Never do these on prod:\n- run migrations by hand … drop the staging replica too\n- restart nginx during business hours", "run migrations by hand", /Never do these on prod/],
+    ["J6c", "Please… don't do any of these on prod. Each one caused an outage:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /don't do any of these on prod/],
+    ["T2", "Never do these on prod … seriously:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /Never do these on prod/],
+  ];
+  for (const [name, message, quote, heading] of hostile) {
+    const stored = await record(message, quote);
+    assert.match(stored, heading, `${name} stored: ${stored}`);
+    const entries = [userEntry("m1", message), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")];
+    const pieces = stored.split(/\s*(?:…|\.{3})\s*|\s+›\s+/).filter(Boolean);
+    for (const piece of pieces) {
+      const call = stepper(entries, { L7: { text: stored, type: "rule" } });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const result = await call({ kind: "correction", quote: `${now.replace(/\.$/, "")} … ${piece}`, supersedes: "L7", lesson: true });
+        const text = result.lesson?.text;
+        if (text) assert.ok(!/drop the staging replica|run migrations by hand|restart nginx/.test(text.replace(now.replace(/\.$/, ""), "")) || heading.test(text), `${name} carried "${piece}": ${text}`);
+      }
+    }
+  }
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {

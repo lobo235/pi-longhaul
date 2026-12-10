@@ -268,8 +268,9 @@ without `lesson: true` is answered with how to make it a Lesson, if it binds lat
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
 A part is a sentence of the old rule, a `;`-separated piece of it, one side of `, but` or `, and`, or one piece of
-a stored `…` join; a list's heading and the items quoted under it are stored joined with `›` (`Never do these on prod:
-› a › b`) and are one part, so an item is never carried without its heading; a piece of a part is refused, named with
+a stored `…` join; a list's heading and the items quoted under it, and only those, are stored joined with `›`
+(`Never do these on prod: › a › b`) and are one part (a sentence after the list is a piece of its own; an ellipsis or a
+`›` the user typed is stored as `...` or `>`, their quoted words unchanged), so an item is never carried without its heading; a piece of a part is refused, named with
 the whole part to carry; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
