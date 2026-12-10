@@ -151,9 +151,9 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     if (named) return fail(`a Lesson stands on its own: say what it teaches without naming ${named}, which can be retired later. To replace ${named}, pass \`supersedes: ${named}\`.`);
     const evidence = evidenceOf(evidenceId, context, { failed: true, error: true });
     const why = evidence ? undefined : notAFailure(evidenceId, context);
-    if (!evidence) return fail(why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n> or a C<n> that exited non-zero.`);
+    if (!evidence) return fail(why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored).`);
     const fix = evidenceOf(params.fix?.trim() ?? "", context, { worked: true });
-    if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command that worked instead (exit 0).");
+    if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command or tool call that worked instead (exit 0, no error).");
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };

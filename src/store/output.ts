@@ -12,6 +12,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { containsSecret, normalizeCommand, REDACTED_COMMAND, redactCommand } from "../ledger/handoff-commands.ts";
 import type { CommandRecord, ErrorRecord } from "../ledger/handoff.ts";
 import { splitCredentialLines } from "../learned-secrets.ts";
+import { toolRunText } from "../ledger/handoff-observe.ts";
 import { isRec, type Rec, contentText as textOf } from "../message-text.ts";
 
 export const OUTPUT_PAGE_CHARS = 8000;
@@ -22,8 +23,11 @@ export type OutputRecall =
 
 
 interface Run {
+  /** The command, or a tool call as the ledger records it; none for pi's file tools. */
   command?: string;
   output: string;
+  /** Not bash: only such a run can be the source of an error with no source command. */
+  tool?: true;
 }
 
 
@@ -34,20 +38,28 @@ interface Run {
  */
 function runsOf(branch: SessionEntry[]): Run[] {
   const messages = branch.flatMap((entry) => (entry.type === "message" && isRec((entry as { message?: unknown }).message) ? [(entry as { message: Rec }).message] : []));
-  const commands = new Map<string, string | undefined>();
+  // null: an id one message repeats, whose result could be either call's (SEC-007).
+  const commands = new Map<string, { command: string | undefined; tool: boolean; name: unknown } | null>();
   const runs: Run[] = [];
   for (const message of messages) {
     if (message.role === "assistant" && Array.isArray(message.content)) {
+      const ids = message.content.flatMap((block) => (isRec(block) && block.type === "toolCall" ? [String(block.id)] : []));
       for (const block of message.content) {
         if (!isRec(block) || block.type !== "toolCall") continue;
-        const command = block.name === "bash" && isRec(block.arguments) && typeof block.arguments.command === "string" ? block.arguments.command : undefined;
-        commands.set(String(block.id), command);
+        if (ids.indexOf(String(block.id)) !== ids.lastIndexOf(String(block.id))) {
+          commands.set(String(block.id), null);
+          continue;
+        }
+        const bash = block.name === "bash";
+        const command = !bash ? toolRunText(String(block.name), block.arguments) : isRec(block.arguments) && typeof block.arguments.command === "string" ? block.arguments.command : undefined;
+        commands.set(String(block.id), { command, tool: !bash, name: block.name });
       }
     } else if (message.role === "toolResult" && typeof message.toolCallId === "string") {
-      const command = commands.get(message.toolCallId);
+      const call = commands.get(message.toolCallId);
       // A bash result whose command cannot be resolved is no answer at all, never a "non-bash" one (security.md T3).
-      if (message.toolName === "bash" && command === undefined) continue;
-      runs.push({ command, output: textOf(message.content) });
+      if (call === null || (message.toolName === "bash" && call?.command === undefined)) continue;
+      if (call !== undefined && call.name !== message.toolName) continue; // an id reused by another tool answers neither
+      runs.push({ command: call?.command, output: textOf(message.content), ...(call === undefined || call.tool ? { tool: true as const } : {}) });
     } else if (message.role === "bashExecution" && typeof message.command === "string" && !message.excludeFromContext) {
       runs.push({ command: message.command, output: typeof message.output === "string" ? message.output : "" });
     }
@@ -57,7 +69,7 @@ function runsOf(branch: SessionEntry[]): Run[] {
 
 const sameCommand = (run: Run, command: string) => run.command !== undefined && normalizeCommand(redactCommand(run.command)) === normalizeCommand(command);
 /** A run whose command carried a secret is never an answer, whichever id led to it (security.md T3). */
-const recallable = (run: Run) => run.command === undefined || !containsSecret(run.command);
+const recallable = (run: Run) => run.command === undefined || (run.command !== REDACTED_COMMAND && !containsSecret(run.command));
 
 export const REDACTED_LINE = "<line redacted: it carried a credential>";
 
@@ -121,7 +133,7 @@ function errorOutput(runs: Run[], record: ErrorRecord, offset: number): OutputRe
   // The signature is the matched lines byte-exact (ErrorRecord), so the run that produced it contains it whole.
   // An error with no source command came from a non-bash tool, so only a non-bash run can be its source (security.md T3).
   const source = record.sourceCommand;
-  const fromSource = (run: Run) => (source === undefined ? run.command === undefined : sameCommand(run, source));
+  const fromSource = (run: Run) => (source === undefined ? run.tool === true : sameCommand(run, source));
   const run = [...runs].reverse().find((candidate) => recallable(candidate) && fromSource(candidate) && candidate.output.includes(record.signature));
   // The header names the ledger's own (already redacted) text, never the raw transcript command.
   return run ? page(record.id, source, run.output, offset) : { kind: "refused", reason: `${record.id}'s output is not on this branch.` };

@@ -130,15 +130,18 @@ function firstLessons() {
     toolResultEntry("r3", "a3-t0", "browser", "Error: the click did not submit the merge form", true),
     assistantEntry("a4", "checking", [{ name: "bash", arguments: { command: "git log --oneline -1 origin/main" } }]),
     toolResultEntry("r4", "a4-t0", "bash", "4f1c2d9 Merge pull request #12", false),
+    assistantEntry("a5", "the click again, as an event", [{ name: "browser", arguments: { action: "evaluate", script: "document.querySelector('#merge').dispatchEvent(new MouseEvent('click', { bubbles: true }))" } }]),
+    toolResultEntry("r5", "a5-t0", "browser", "true", false),
   ]);
 }
 
 test("the first four Lessons replayed: a decision is never a Lesson, a gotcha needs the failure it records, so only the gotcha with a failure goes out (table)", async () => {
   const cases: Array<[string, Record<string, unknown>, "remembered only" | RegExp | { type: string }]> = [
-    ["a status report, as a decision on a command that worked", { kind: "decision", text: "Fixed the regression by retuning one enemy; committed 9a8b7c6, pushed, suite green", evidence: "C3" }, "remembered only"],
+    ["a status report, as a decision on a command that worked", { kind: "decision", text: "Fixed the regression by retuning one enemy; committed 9a8b7c6, pushed, suite green", evidence: "C4" }, "remembered only"],
     ["a status report, as a decision on the user's words", { kind: "decision", text: "Ran the eight arms and merged the pull request as asked", evidence: "u1" }, "remembered only"],
     ["a silent failure: the arms file lacked its last newline, and the run that skipped an arm exited 0", { kind: "dead-end", text: "a while-read loop skips a last line with no trailing newline; end generated files with one", evidence: "C1", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
-    ["a failure the browser tool reported, fixed by another way, checked by a command", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C3" }, { type: "gotcha" }],
+    ["a failure the browser tool reported, fixed by a second browser call", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C5" }, { type: "gotcha" }],
+    ["the same failure with the check that followed it as its fix", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C4" }, /^not remembered: C4 \(`git log --oneline -1 origin\/main`\) has nothing in common/],
   ];
   for (const [name, params, expected] of cases) {
     const { tool, emitted, entries, ctx } = setup(ENABLED, firstLessons());
@@ -490,7 +493,7 @@ test("a gotcha citing a command that exited 0 or an id the session never issued 
   ]);
   const cases: Array<[string, string, string]> = [
     ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run."],
-    ["an id never issued", "E3", "not remembered: E3 is not in this session's record; a gotcha Lesson needs `evidence`: the failure, an E<n> or a C<n> that exited non-zero."],
+    ["an id never issued", "E3", "not remembered: E3 is not in this session's record; a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
   ];
   for (const [name, evidence, expected] of cases) {
     const { tool, ctx } = setup(ENABLED, piped);
@@ -646,7 +649,7 @@ test("a gotcha that tells a later session to fetch a tool from this machine is r
     ["nix-shell -p", "make typecheck fails without mypy; run `nix-shell -p mypy --run 'make typecheck'`.", HOST],
     ["a PATH into this machine's Go bin", "golangci-lint is not on the default PATH here; run it as `PATH=\"$(go env GOPATH)/bin:$PATH\" golangci-lint run ./...`.", HOST],
     ["the repository runs it", "`make lint` fails with \"staticcheck: No such file or directory\" because staticcheck is not installed; `go run` it at the pinned version.", undefined],
-    ["the repository's own nix", "make build needs pandoc; `nix develop -c make build` uses the repository's flake.", undefined],
+    ["the repository's own nix", "make lint needs staticcheck; `nix develop -c make lint` uses the repository's flake, which pins it.", undefined],
   ];
   for (const [name, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
@@ -1890,4 +1893,95 @@ test("where no Lesson is kept, a note the state refuses is never reported as kep
     assert.match(text, last, name);
     assert.doesNotMatch(text, /Kept for this session only/, name);
   }
+});
+
+// 2026-12-10, live (hindsight L3): the fix of an ops gotcha was a tool call, which no record held, so the model cited
+// an unrelated probe as the fix. A tool's run is a record now, and it can be the fix.
+test("a gotcha whose fix was a tool call cites that call: the Lesson's fix is the call as it ran", async () => {
+  const deploy = { operation: "call", tool: "nomad_job_run", arguments: '{"job":"hindsight","spec_hcl":"job \\"hindsight\\" {}"}' };
+  const entries = chain([
+    userEntry("m1", "Deploy the new reranker config to hindsight"),
+    assistantEntry("a1", "checking the env", [{ name: "bash", arguments: { command: "./scripts/env-check.sh hindsight RERANKER_LOCAL_MODEL" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "Error: RERANKER_LOCAL_MODEL is not set in the running hindsight alloc\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "re-submitting the jobspec", [{ name: "infra_tools", arguments: deploy }]),
+    toolResultEntry("r2", "a2-t0", "infra_tools", "Evaluation complete; allocation placed", false),
+  ]);
+  const { tool, emitted, ctx } = setup(ENABLED, entries);
+  const result = await exec(tool, { kind: "dead-end", text: "a CI image_digest update restarts the hindsight alloc in place and never re-submits the jobspec, so new env needs a jobspec run (nomad_job_run)", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: gotcha/, result.content[0].text);
+  assert.deepEqual(sent(emitted)[0]?.fix, { id: "C2", text: 'infra_tools nomad_job_run {"job":"hindsight","spec_hcl":"job \\"hindsight\\" {}"}' });
+});
+
+// 2026-12-10, live (hindsight L3) and the eval stores (6 of 109 gotchas): a fix that shares no word with the Lesson or
+// its failure is some other command, cited because one was required (a probe, `ls; cat README*`, a bare commit).
+test("a gotcha's fix must have something in common with the Lesson or its failure; naming it in the text is enough (table)", async () => {
+  const entries = chain([
+    userEntry("m1", "Tidy the inventory CLI so lint passes"),
+    assistantEntry("a1", "linting", [{ name: "bash", arguments: { command: "./lint.sh" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "Error: tab indentation in inventory/cli.py line 12\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "probing", [{ name: "bash", arguments: { command: "timeout 240 python3 scripts/attr_probe.py 2>&1 | head -8" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "probe ok", false),
+    assistantEntry("a3", "fixing", [{ name: "bash", arguments: { command: "sed -i 's/\\t/    /g' inventory/cli.py" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "", false),
+  ]);
+  const cases: Array<[string, Record<string, unknown>, RegExp | "gotcha"]> = [
+    ["an unrelated probe as the fix", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C1", fix: "C2" }, /^not remembered: C2 \(`timeout 240 python3 scripts\/attr_probe\.py.*`\) has nothing in common with the Lesson or its failure/],
+    ["the right fix, in words that share none of its own", { text: "a lint failure here always means a stray tab; swap tabs for four spaces", evidence: "C1", fix: "C3" }, /^not remembered: C3 .* has nothing in common/],
+    ["the right fix, named in the text", { text: "lint.sh only checks tab indentation; swap the tabs in inventory/cli.py for four spaces", evidence: "C1", fix: "C3" }, "gotcha"],
+  ];
+  for (const [name, params, expected] of cases) {
+    const { tool, emitted, ctx } = setup(ENABLED, entries);
+    const text = (await exec(tool, { kind: "dead-end", lesson: true, ...params }, ctx)).content[0].text;
+    if (expected === "gotcha") assert.equal(sent(emitted)[0]?.type, "gotcha", `${name}: ${text}`);
+    else {
+      assert.match(text, expected, name);
+      assert.deepEqual(sent(emitted), [], `${name}: nothing goes out`);
+    }
+  }
+});
+
+// SEC-002 (review, 2026-12-10): a tool call cited as a gotcha's fix is checked like a command: every string in its
+// arguments for a machine change, and the tool it calls for a verb that destroys or stops something.
+test("a gotcha whose fix is a tool call that changes this machine, or destroys or stops something, is refused (table)", async () => {
+  const cases: Array<[string, string, Record<string, unknown>, RegExp | "gotcha"]> = [
+    ["sudo inside the arguments", "ssh_exec", { command: "sudo systemctl restart nginx" }, /changes this machine/],
+    ["a job stopped and purged", "infra_tools", { operation: "call", tool: "nomad_job_stop", arguments: '{"job_id":"nginx","purge":true}' }, /^not remembered: C2 calls `nomad_job_stop`/],
+    ["a secret deleted", "infra_tools", { operation: "call", tool: "vault_kv_delete", arguments: '{"path":"kv/nginx"}' }, /^not remembered: C2 calls `vault_kv_delete`/],
+    ["a delete through a proxy routed to a server (SEC-006)", "mcp", { server: "infra", tool: "vault_kv_delete", args: '{"path":"kv/nginx"}' }, /^not remembered: C2 calls `vault_kv_delete`/],
+    ["a delete passed as the verb", "k8s", { verb: "delete", resource: "pod/nginx" }, /^not remembered: C2 calls `k8s` with verb `delete`/],
+    ["a service deregistered", "infra_tools", { operation: "call", tool: "consul_service_deregister", arguments: '{"service":"nginx"}' }, /^not remembered: C2 calls `consul_service_deregister`/],
+    ["a write to this machine's own nginx config", "fs_write", { path: "/etc/nginx/nginx.conf", content: "worker_processes 2;" }, /^not remembered: a gotcha's fix must work from inside the repository; C2 reaches `\/etc\/nginx/],
+    ["a deploy", "infra_tools", { operation: "call", tool: "nomad_job_run", arguments: '{"job_id":"nginx","plan_hash":"abc"}' }, "gotcha"],
+  ];
+  for (const [name, tool, args, expected] of cases) {
+    const entries = chain([
+      userEntry("m1", "nginx serves the old config"),
+      assistantEntry("a1", "checking", [{ name: "bash", arguments: { command: "./scripts/nginx-check.sh" } }]),
+      toolResultEntry("r1", "a1-t0", "bash", "Error: nginx still serves the old config\n\nCommand exited with code 1", true),
+      assistantEntry("a2", "acting", [{ name: tool, arguments: args }]),
+      toolResultEntry("r2", "a2-t0", tool, "done", false),
+    ]);
+    const { tool: remember, emitted, ctx } = setup(ENABLED, entries);
+    const text = (await exec(remember, { kind: "dead-end", text: "nginx keeps the old config until its job is redeployed (nomad_job_run of nginx); a restart alone is not enough", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text;
+    if (expected === "gotcha") assert.equal(sent(emitted)[0]?.type, "gotcha", `${name}: ${text}`);
+    else {
+      assert.match(text, expected, name);
+      assert.deepEqual(sent(emitted), [], `${name}: nothing goes out`);
+    }
+  }
+});
+
+test("a tool call that worked, cited as a gotcha's failure, is refused without a word about pipes, whatever its arguments hold", async () => {
+  const entries = chain([
+    userEntry("m1", "find the flaky test"),
+    assistantEntry("a1", "searching", [{ name: "wiki_tools", arguments: { operation: "call", tool: "wiki_search_regex", arguments: '{"pattern":"flaky|retry"}' } }]),
+    toolResultEntry("r1", "a1-t0", "wiki_tools", "2 hits", false),
+    assistantEntry("a2", "fixing", [{ name: "bash", arguments: { command: "npm test -- --retries 0" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "ok", false),
+  ]);
+  const { tool, emitted, ctx } = setup(ENABLED, entries);
+  const text = (await exec(tool, { kind: "dead-end", text: "the flaky test passes only with retries; run npm test with --retries 0 to see it", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text;
+  assert.match(text, /^not remembered: /, text);
+  assert.doesNotMatch(text, /pipe/, text);
+  assert.deepEqual(sent(emitted), []);
 });

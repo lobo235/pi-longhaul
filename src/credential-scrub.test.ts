@@ -274,11 +274,14 @@ test("span credential: a password in a login without a scheme", () => {
 });
 
 test("a YAML password with many comment marks before a carriage return reads in linear time (SEC-005)", () => {
+  // The fastest of five runs per size: one slow run on a busy CI machine is noise, quadratic growth is in every run.
   const timeOf = (marks: number) => {
     const line = `password: a${" #".repeat(marks)}\rx`;
-    const started = performance.now();
-    taintOf([output("t1", line)]);
-    return performance.now() - started;
+    return Math.min(...Array.from({ length: 5 }, () => {
+      const started = performance.now();
+      taintOf([output("t1", line)]);
+      return performance.now() - started;
+    }));
   };
   timeOf(5_000);
   const small = timeOf(20_000);
@@ -287,11 +290,14 @@ test("a YAML password with many comment marks before a carriage return reads in 
 });
 
 test("private keys with no END line scrub in linear time (R-005): four times the text, at most about four times the time", () => {
+  // The fastest of three runs per size, as above: noise only adds time.
   const timeOf = (keys: number) => {
     const text = `${PEM}\n`.repeat(keys);
-    const started = performance.now();
-    scrubCredentials(text);
-    return performance.now() - started;
+    return Math.min(...Array.from({ length: 3 }, () => {
+      const started = performance.now();
+      scrubCredentials(text);
+      return performance.now() - started;
+    }));
   };
   timeOf(20_000);
   const small = timeOf(125_000);

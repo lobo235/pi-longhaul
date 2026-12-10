@@ -115,7 +115,7 @@ function findRecord(records: CommandRecord[], normalized: string): CommandRecord
 function absorbRun(record: CommandRecord, run: ObservedRun, pass: number): void {
   const failedBefore = typeof record.lastExitCode === "number" && record.lastExitCode !== 0;
   record.runs += 1;
-  if (failedBefore && run.exitCode === 0) record.failedThenSucceeded = true;
+  if (failedBefore && run.exitCode === 0 && record.command !== REDACTED_COMMAND) record.failedThenSucceeded = true; // redacted runs share one text (SEC-008)
   record.lastExitCode = run.exitCode;
   record.lastSeenPass = pass;
   const ranAt = isoOf(run.at);
@@ -144,7 +144,7 @@ export function mergeRuns(previous: CommandRecord[], runs: ObservedRun[], pass: 
       continue;
     }
     const ranAt = isoOf(run.at);
-    records.push({ id: `C${nextId++}`, command: text, runs: 1, lastExitCode: run.exitCode, failedThenSucceeded: false, lastSeenPass: pass, ...(ranAt ? { lastRanAt: ranAt } : {}) });
+    records.push({ id: `C${nextId++}`, command: text, runs: 1, lastExitCode: run.exitCode, failedThenSucceeded: false, lastSeenPass: pass, ...(ranAt ? { lastRanAt: ranAt } : {}), ...(run.tool ? { tool: true as const } : {}) });
   }
   return records;
 }
@@ -164,7 +164,7 @@ function isComplexCommand(command: string): boolean {
 
 /**
  * The score: +3 failed-then-succeeded, +2 per run beyond the first (max +6), +2 for a long or
- * piped command, -1 per pass since last seen. A trivial command (`ls`, `cat <file>`, `cd`, `pwd`,
+ * piped command (never a tool call), -1 per pass since last seen. A trivial command (`ls`, `cat <file>`, `cd`, `pwd`,
  * `git status`) ranks under all others.
  */
 export function scoreCommand(record: CommandRecord, pass: number): number {
@@ -173,7 +173,7 @@ export function scoreCommand(record: CommandRecord, pass: number): number {
   let score = 0;
   if (record.failedThenSucceeded) score += 3;
   score += Math.min(6, 2 * (record.runs - 1));
-  if (isComplexCommand(record.command)) score += 2;
+  if (!record.tool && isComplexCommand(record.command)) score += 2; // a tool's arguments are long JSON, not a pipeline to retype
   score -= Math.max(0, pass - record.lastSeenPass);
   return score;
 }

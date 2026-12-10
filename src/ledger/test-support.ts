@@ -25,6 +25,13 @@ export function bashCall(command: string, exit: number | "timeout" | "pending" =
   return [call, toolResult(id, "bash", text, exit !== 0)];
 }
 
+/** A call of any tool other than bash, with its result (`isError` marks a failure); `pending` leaves the result out. */
+export function toolCall(name: string, args: Record<string, unknown>, result: "ok" | "error" | "pending" = "ok", output = result === "error" ? "Error: it failed" : "done"): AgentMessage[] {
+  const id = `call-${++nextCall}`;
+  const call = { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }], api: "openai-completions", provider: "test", model: "m", stopReason: "toolUse", timestamp: nextCall } as unknown as AgentMessage;
+  return result === "pending" ? [call] : [call, toolResult(id, name, output, result === "error")];
+}
+
 /** A result for any tool (a `read` that failed, say), with no bash call in front of it. */
 export function toolResult(toolCallId: string, toolName: string, text: string, isError: boolean): AgentMessage {
   return { role: "toolResult", toolCallId, toolName, content: [{ type: "text", text }], isError, timestamp: ++nextCall } as unknown as AgentMessage;

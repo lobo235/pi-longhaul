@@ -119,7 +119,7 @@ Resume: run npm test
 longhaul_recall: span N | commands <pattern> | errors | files <pattern> | decisions | dead-ends | message uN | output C12|E3
 ```
 
-`u3` is your third message, `C1` a command the session ran, `E1` an error it hit. pi sends the state, then the
+`u3` is your third message, `C1` a command or tool call the session ran, `E1` an error it hit. pi sends the state, then the
 messages it kept after the cut, so the model reads the state first and the newest messages last.
 
 When you move on to another request, the Objective keeps your opening request as a `Goal` line above the new
@@ -235,12 +235,12 @@ sessions. Without such a listener, turning Lessons on achieves nothing.
 | call | Lesson | evidence code checks |
 |---|---|---|
 | `correction` + `lesson: true` | a rule | the quote, verified against your message |
-| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked, which must not change the machine outside the repository |
+| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>`, or a `C<n>` that failed (a non-zero exit, a tool call that errored); `fix`: the `C<n>` of the command or tool call that worked, which must not change the machine outside the repository and must share a word with the gotcha or its failure |
 | `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
 | `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws each part of it |
 
-Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command that ran last) and `last error` (the error
-the command that failed last hit) work too; they name a record, which is then checked the same way. An id followed
+Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command or tool call that ran last) and `last error`
+(the error the command or tool call that failed last hit) work too; they name a record, which is then checked the same way. An id followed
 by an explanation (`E1: open testdata/…`) counts as the id.
 A decision is never a Lesson: it belongs to its task, and one marked `lesson: true` is remembered for this session
 only, with an answer that says so. Nor is a failure that left no record, such as a run that exits 0 having silently
@@ -259,6 +259,16 @@ path of this machine outside the repository, a session id (`C11`, `u4`, meaningl
 the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double quotes, a file the
 write tool left without a final newline), progress (`is now green`), and a fix that only commits the work when
 the failure was not git's.
+A fix that is a tool call is checked the same way on every string in its arguments (`ssh_exec {"command": "sudo …"}`
+is a machine change, a path outside the repository is this machine's), and one that destroys or stops
+something is refused, since a Lesson must never teach that as the way that works: a delete, destroy, purge, prune,
+revoke, drop, remove, kill, stop, wipe, truncate, erase, uninstall, terminate, deregister, unset, flush or reset in
+the tool's name or a proxy's target (`nomad_job_stop`, `vault_kv_delete`), or in a `tool`, `name`, `operation`,
+`action`, `verb` or `method` argument (`{"verb": "delete"}`). Other remote effects, such as a deploy or a KV write,
+are not judged, and neither is what a script passed to a tool (`codemode`) does.
+A fix with no word in common with the gotcha's text or its failure is refused last, because it is another command,
+cited because a fix was required (a probe, `ls; cat README*`): cite the command or tool call that got past the
+failure and name it, or what it changes, in the text. Naming it is enough (`swap the tabs in inventory/cli.py`).
 Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
 
 A rule quotes the user: one substring of one message, or such quotes from several messages joined with `…`. A quote

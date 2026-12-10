@@ -329,6 +329,18 @@ the session (a web page, a README, another agent's message) could try to plant a
   a pass number such as `ffmpeg -pass 1`), and an MFA code after
   `--token-code` (`--token-code=` too) or `--authentication-code1`/`2` included). A run whose command carried one is never a recall
   answer, whichever id leads to it.
+- A tool call's record (ADR-0010) is redacted whole, as `<redacted>`, when its arguments match those patterns or the
+  credential scrub, or name a credential anywhere, keys or values (`password`, `pass`, `passphrase`, `pwd`, `secret`,
+  `token`, a `…key` of an API, access, private or client kind, `auth` and `Authorization` but not an author,
+  `bearer`, `cookie`, `credential`, a session id, `otp`, a signed URL's `sig=`, any write to Vault): structured arguments put a value beside the field that names it (`{"name": "Password", "value": …}`,
+  `{"key": "db_password", "value": …}`), which no pattern can pair. It over-redacts a call that only mentions one (a
+  search for "agent token"), which costs that record. Not found: a credential in a field named nothing like one (a
+  form field called "PIN" holding a code). Recall never answers with a redacted run, whichever id leads to it.
+- A result answers the latest call with its id seen before it, of its own tool, once, in the ledger as in recall;
+  every tool call takes its id, a file tool's included, and an id one message repeats answers neither call. A
+  provider that reuses tool-call ids (pi turns a missing one into `""`) cannot hand one call's result to another.
+  Redacted calls share one text, so none of them closes another's error. A tool call nested deeper than the engine
+  can serialize is recorded as `<redacted>` rather than throwing.
 - `longhaul_recall what=output` replaces each credential line with a marker, by the same filter Learned values
   use: command-style secrets, credential-named keys in aligned tables (`token    hvs.x`), the lines under a YAML
   or JSON credential key, bare JWTs and Vault tokens. Each line is judged whole, on the full output, so no page

@@ -104,6 +104,8 @@ test("captureWorkspace: status is cut to 40 lines, diff stat to its last line, t
     { id: "C1", command: "pytest -x", runs: 1, lastExitCode: 1, failedThenSucceeded: false, lastSeenPass: 3 },
     { id: "C2", command: "make check", runs: 1, lastExitCode: 0, failedThenSucceeded: false, lastSeenPass: 3 },
     { id: "C3", command: "go test ./...", runs: 1, lastExitCode: null, failedThenSucceeded: false, lastSeenPass: 2 },
+    // A tool call that only mentions a test is no test run (SEC-004).
+    { id: "C4", command: 'subagent {"task":"run npm test and fix failures"}', runs: 1, lastExitCode: 0, failedThenSucceeded: false, lastSeenPass: 3, tool: true },
   ];
   const result = await captureWorkspace({ exec, cwd: "/repo", commands: tests, now: () => CAPTURED });
   assert.ok("snapshot" in result);
