@@ -8,6 +8,37 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.0] - 2026-12-10
+
+### Added
+
+- The Ledger records a call of any tool but pi's file tools, its error flag as its exit code, so a deploy, a wiki
+  write or a browser step is a `C<n>` a gotcha can cite as its fix, its error closes when the call later works,
+  `longhaul_recall` gives its output, and the compactor's digest tags it with its id (ADR-0010). The record is one
+  canonical text: the tool's name and its arguments with their keys sorted, a proxy's call (`{tool, arguments | args,
+  operation: "call"}`) unwrapped to `<proxy> <tool> <its arguments>`, so a retry with its keys in another order is the
+  same record. A call whose arguments name a credential anywhere is recorded as `<redacted>`, whole. Longhaul's own
+  tools, `todo`, `ask_user_question`, `goal_*`, `marshal_*` and `bg_*` are recorded only when a call fails (a
+  background job's call succeeds when the job starts). A tool call's long arguments earn it no rank, and the
+  workspace's last test is never a tool call that mentions one.
+- A gotcha whose fix is a tool call is checked on every string in its arguments for a machine change or a path of
+  this machine, and refused when it destroys or stops something: a verb such as delete, purge, stop or deregister in
+  its tool's name, a proxy's target (`nomad_job_stop`, `vault_kv_delete`) or a verb-like argument (`{"verb":
+  "delete"}`).
+
+### Changed
+
+- A gotcha's `fix` must share a word with the gotcha's text or its failure; one that shares none is refused, last,
+  with the way out (live, 2026-12-10: a session cited an unrelated probe as the fix of a deploy gotcha, because the
+  real fix was a tool call no record held; 6 of 109 evaluation gotchas, 4 of them mis-cited, and the other 2 pass
+  once the text names the command).
+
+### Fixed
+
+- A tool result answers the latest call with its id seen before it, of its own tool, once, and an id one message
+  repeats answers neither call: a provider that reuses tool-call ids could hand one call's result to another,
+  turning a failed bash command into exit 0 (security.md T1).
+
 ## [v1.6.0] - 2026-12-10
 
 ### Added

@@ -60,8 +60,9 @@ _Avoid_: compaction notice (a notice is pi's transient status message)
 A pass whose diff failed entirely. The span still closes from what code recorded.
 
 **Ledger**:
-Every command the session ran with its exit code, and every error, each with an id (`C12`, `E3`) that
-evidence can cite.
+Every command the session ran with its exit code, every call of another tool with whether it failed, and every
+error, each with an id (`C12`, `E3`) that evidence can cite. pi's file tools are not in it; bookkeeping, talk and
+background jobs only when a call failed.
 
 **Objective**:
 The state's first section: the **Goal line**, the **Request**, when the work counts as done, and the

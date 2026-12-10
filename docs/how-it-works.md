@@ -8,8 +8,12 @@ a compaction, what the log records, and the tools for looking at a state. Terms 
 
 When pi is about to compact and Longhaul is selected (`PI_COMPACTOR` unset, empty or `state`), one **Pass** runs:
 
-1. **Ledger.** Every command the span ran, with its exit code, and every error, each with an id (`C12`,
-   `E3`), merged with what earlier spans carried. A snapshot of the workspace (five read-only git commands, which run nothing a repository configures;
+1. **Ledger.** Every command the span ran, with its exit code, every call of another tool (`<tool> <arguments as
+   JSON, keys sorted>`, a proxy's call as `<proxy> <tool> <its arguments>`, redacted whole when they name a
+   credential; its error flag as exit 1), and every error, each with an id (`C12`, `E3`), merged with what earlier spans
+   carried. pi's file tools (`read`, `write`, `edit`, `grep`, `find`, `ls`) are not recorded, and Longhaul's own
+   tools, `todo`, `ask_user_question`, `goal_*`, `marshal_*` and `bg_*` only when a call failed: a background job's
+   call succeeds when the job starts, not when its command works. A snapshot of the workspace (five read-only git commands, which run nothing a repository configures;
    skipped, never fatal, outside a repository) becomes the **World**.
 2. **Fold.** The state so far is rebuilt from the transcript: its custom entries (`compaction-state.event`,
    `compaction-state.span`) and the previous compaction. `longhaul_remember` writes from this span are handed to

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import type { LessonEvidence } from "./lessons.ts";
+import { stringsIn } from "./learned.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
 import type { ToolContext } from "./tool-context.ts";
 
@@ -63,6 +64,43 @@ const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|
 const HOST_FETCH = /\bnix\s+(?:shell|run)\b[^;&|`\n]*?\bnixpkgs#[\w.-]+|\bnix-shell\b[^;&|`\n]*?\s-p\s+[\w.-]+|\bPATH=["']?(?:\$\(|\$\{?(?:HOME|GOPATH)\b|~)[^\s:"']*/;
 const PROGRESS = /\b(?:is|are) now (?:fully |all )?(?:annotated|green|passing|complete|done|fixed|clean)\b|\b(?:green|passing|clean) again\b|\bneeded manual\b|\bI (?:fixed|kept|forgot|had to)\b/i;
 
+// Words a command and a sentence about it can share: a program's name is short (`npm`, `sed`), so three letters count.
+const FILLER = new Set("the and for with that this from into when then than not are was were but its you your use run can only also just any all one get has have had does did via per out off too again instead unless until while before after they them their there here what which why how".split(" "));
+const fold = (word: string) => word.replace(/(?<=[a-z0-9]{3})(?:ing|ed|s)$/, "");
+const commandWords = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((word) => word.length >= 3 && !FILLER.has(word)).map(fold));
+
+// A verb in a tool's name that destroys or stops something (MCP's destructiveHint, which transcripts do not carry).
+const DESTROYS = new Set(["delete", "del", "destroy", "purge", "prune", "revoke", "drop", "remove", "rm", "kill", "stop", "wipe", "truncate", "erase", "uninstall", "terminate", "deregister", "unset", "flush", "reset"]);
+const destroys = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).some((word) => DESTROYS.has(word));
+/** Fields that name what a call does (`{"verb": "delete"}`), at any depth. */
+const VERB_FIELDS = new Set(["tool", "name", "operation", "action", "verb", "method"]);
+function verbField(value: unknown, depth = 0): string | undefined {
+  if (depth > 8 || typeof value !== "object" || value === null) return undefined;
+  for (const [key, inner] of Object.entries(value)) {
+    if (VERB_FIELDS.has(key) && typeof inner === "string" && destroys(inner)) return `${key} \`${inner.slice(0, 80)}\``;
+    const found = verbField(inner, depth + 1);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** A fix that is a tool call: the strings in its arguments, and the part of its name that destroys something, if any (SEC-002). */
+function toolCallOf(fix: LessonEvidence, context: ToolContext): { strings: string[]; destroys?: string } | undefined {
+  if (!context.ledger.commands.some((record) => record.id === fix.id && record.tool)) return undefined;
+  const at = fix.text.search(/\s[[{"]/);
+  const head = at < 0 ? fix.text : fix.text.slice(0, at);
+  let args: unknown = at < 0 ? undefined : fix.text.slice(at + 1);
+  try {
+    args = typeof args === "string" ? JSON.parse(args) : args;
+  } catch {
+    // a record cut to fit is no JSON: its text is the one string there is
+  }
+  const named = head.split(/\s+/).find(destroys);
+  const field = named ? undefined : verbField(args);
+  const verb = named ? `\`${named}\`` : field ? `\`${head.split(/\s+/)[0]}\` with ${field}` : undefined;
+  return { strings: stringsIn(args), ...(verb ? { destroys: verb } : {}) };
+}
+
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
 export function gotchaProblem(text: string, failure: LessonEvidence, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
   if (fix.text.length > EVIDENCE_TEXT_MAX) return `${fix.id} is too long to teach (over ${EVIDENCE_TEXT_MAX} characters): a gotcha's fix is one command a later session can run.`;
@@ -79,12 +117,20 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   if (install) return `installing a tool or package is setup, done once, not a Lesson (\`${install.slice(0, 200)}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`;
   const fetched = HOST_FETCH.exec(text)?.[0];
   if (fetched) return `a tool fetched from this machine's packages (\`${fetched.slice(0, 200)}\`) is this machine's setup, not a fact about the repository: another machine has its own tools. If the repository runs the tool itself (\`go run pkg@version\`, \`npx\`, \`nix develop\`, a script or a target in it), record that way; otherwise no Lesson.`;
-  const change = machineChange(fix.text, cwd, homedir());
+  const call = toolCallOf(fix, context);
+  if (call?.destroys) return `${fix.id} calls ${call.destroys}, which destroys or stops something: a Lesson must never teach that as the way that works. Record what to check or change instead, or no Lesson.`;
+  const change = [fix.text, ...(call?.strings ?? [])].map((part) => machineChange(part, cwd, homedir())).find(Boolean);
   if (change) return `a gotcha's fix must work from inside the repository; ${fix.id} changes this machine (\`${change.slice(0, 200)}\`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.`;
+  const elsewhere = call?.strings.map((part) => outsidePath(part, cwd, homedir())).find(Boolean);
+  if (elsewhere) return `a gotcha's fix must work from inside the repository; ${fix.id} reaches \`${elsewhere}\`, which is this machine's. Leave it out, or no Lesson.`;
   const told = commandsIn(text).map((command) => machineChange(command, cwd, homedir())).find(Boolean);
   if (told) return `the text shows \`${told.slice(0, 200)}\`, which changes this machine, even as the command that fails: a later session may run it. Describe that failure in words, and keep the way that works from the repository.`;
   const path = outsidePath(text, cwd, homedir());
   if (path) return `a gotcha holds for the repository on any machine; \`${path}\` is this machine's. Leave it out, or no Lesson.`;
+  // Last, since every refusal above says more. A fix with no word of the Lesson or its failure is another command, cited because one was required (live L3, and
+  // 6 of 109 eval gotchas: a probe, `ls; cat README*`, a bare commit). The 2 good ones among those 6 pass once the text names the command.
+  const about = new Set([...commandWords(text), ...commandWords(failure.text)]);
+  if (![...commandWords(fix.text)].some((word) => about.has(word))) return `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`;
   return undefined;
 }
 
@@ -95,5 +141,5 @@ export function notAFailure(named: string, context: ToolContext): string | undef
   const record = context.ledger.commands.find((candidate) => candidate.id === id);
   if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} is not in this session's record.`;
   if (record?.lastExitCode !== 0) return undefined;
-  return /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${id} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${id} exited 0, so it shows no failure.`;
+  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${id} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${id} exited 0, so it shows no failure.`;
 }

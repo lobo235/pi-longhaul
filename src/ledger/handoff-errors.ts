@@ -5,7 +5,7 @@
  * flips it here. Everything else here is ranking for the cap.
  */
 import type { ErrorRecord } from "./handoff.ts";
-import { containsSecret, normalizeCommand, redactCommand } from "./handoff-commands.ts";
+import { containsSecret, normalizeCommand, REDACTED_COMMAND, redactCommand } from "./handoff-commands.ts";
 import type { ObservedError, ObservedRun } from "./handoff-observe.ts";
 import { scrubCredentials } from "../credential-scrub.ts";
 
@@ -40,6 +40,7 @@ function idNumber(id: string): number {
 
 /** Whether `runs` holds a zero exit of `command` after position `after` (-1: anywhere). */
 function succeededAfter(runs: ObservedRun[], command: string, after: number): boolean {
+  if (command === REDACTED_COMMAND) return false; // every redacted call has this text: another one working says nothing (SEC-008)
   const key = normalizeCommand(command);
   return runs.some((run, index) => index > after && run.exitCode === 0 && normalizeCommand(run.command) === key);
 }

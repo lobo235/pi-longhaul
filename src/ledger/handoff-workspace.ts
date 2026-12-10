@@ -110,10 +110,10 @@ interface GitOutputs {
 /** Thrown inside the capture to abandon it with a reason; never escapes captureWorkspace. */
 class SkipCapture extends Error {}
 
-/** The most recently seen test command in the ledger (latest pass, then highest id) and its exit code. */
+/** The most recently seen test command in the ledger (latest pass, then highest id) and its exit code; never a tool call that mentions one. */
 function lastTest(commands: CommandRecord[]): Pick<WorkspaceSnapshot, "lastTestCommand" | "lastTestExitCode"> {
   const idNumber = (id: string) => Number(/^C(\d+)$/.exec(id)?.[1] ?? 0);
-  const matching = commands.filter((record) => TEST_COMMAND_RE.test(record.command));
+  const matching = commands.filter((record) => !record.tool && TEST_COMMAND_RE.test(record.command));
   if (matching.length === 0) return {};
   const latest = matching.reduce((best, record) =>
     record.lastSeenPass > best.lastSeenPass || (record.lastSeenPass === best.lastSeenPass && idNumber(record.id) > idNumber(best.id)) ? record : best,

@@ -178,3 +178,70 @@ test("recallOutput masks what the Learned values filter masks: an aligned table,
     assert.match(result.text, /<line redacted: it carried a credential>/, name);
   }
 });
+
+test("recallOutput gives a tool call's output by its C<n>, and its error's by the E<n>, as for a command", () => {
+  const deploy = { operation: "call", tool: "nomad_job_run", arguments: '{"job":"web"}' };
+  const branch = chain([
+    userEntry("m1", "deploy web"),
+    assistantEntry("a1", "Deploying.", [{ name: "infra_tools", arguments: deploy }]),
+    toolResultEntry("r1", "a1-t0", "infra_tools", "Error: job spec invalid: missing datacenters", true),
+    assistantEntry("a2", "Again.", [{ name: "infra_tools", arguments: deploy }]),
+    toolResultEntry("r2", "a2-t0", "infra_tools", "Evaluation complete; allocation placed", false),
+  ]);
+  const ledger = buildToolContext(branch).ledger;
+  const run = ledger.commands.find((record) => record.command.startsWith("infra_tools "));
+  assert.ok(run, "the tool call is a record");
+  const latest = recallOutput(branch, ledger, { ref: run.id });
+  assert.equal(latest.kind === "output" && latest.text, "Evaluation complete; allocation placed");
+  const error = ledger.errors[0];
+  const failed = recallOutput(branch, ledger, { ref: error.id });
+  assert.equal(failed.kind === "output" && failed.text, "Error: job spec invalid: missing datacenters");
+});
+
+test("recallOutput never answers with a tool call the ledger redacted, even for an error with no source (security.md T3)", () => {
+  const branch = chain([
+    userEntry("m1", "go"),
+    assistantEntry("a1", "Reading.", [{ name: "read", arguments: { path: "missing.txt" } }]),
+    toolResultEntry("r1", "a1-t0", "read", "Error: ENOENT: no such file or directory, open 'missing.txt'", true),
+    // A quiet tool's call that worked is no record, so its output's error line keeps no source.
+    assistantEntry("a2", "Telling the peer.", [{ name: "marshal_send_message", arguments: { to: "peer", message: "the password is Tr0ub4dor&3xQ" } }]),
+    toolResultEntry("r2", "a2-t0", "marshal_send_message", "Error: ENOENT: no such file or directory, open 'missing.txt'\nsent: the password is Tr0ub4dor&3xQ"),
+  ]);
+  const ledger = buildToolContext(branch).ledger;
+  const error = ledger.errors.find((record) => record.sourceCommand === undefined);
+  assert.ok(error, "the read failure was recorded as an error with no source command");
+  const text = JSON.stringify(recallOutput(branch, ledger, { ref: error.id }));
+  assert.doesNotMatch(text, /Tr0ub4dor/, "not the redacted call's output");
+});
+
+test("recallOutput skips a result whose call id names a call of the other kind (security.md T1)", () => {
+  const branch = chain([
+    userEntry("m1", "deploy"),
+    assistantEntry("a1", "Deploying.", [{ name: "infra_tools", arguments: { operation: "call", tool: "nomad_job_run", arguments: '{"job_id":"web"}' } }]),
+    toolResultEntry("r1", "a1-t0", "infra_tools", "Evaluation complete", false),
+    // A provider that reuses ids: a bash result answering the deploy's id.
+    toolResultEntry("r2", "a1-t0", "bash", "shell output that is not the deploy's", false),
+  ]);
+  const ledger = buildToolContext(branch).ledger;
+  const run = ledger.commands.find((record) => record.command.startsWith("infra_tools "));
+  assert.ok(run);
+  const result = recallOutput(branch, ledger, { ref: run.id });
+  assert.equal(result.kind === "output" && result.text, "Evaluation complete");
+});
+
+test("recallOutput gives no output for an id one message repeats (SEC-007)", () => {
+  const branch = chain([
+    userEntry("m1", "deploy"),
+    assistantEntry("a1", "Both.", [{ name: "infra_tools", arguments: { operation: "call", tool: "nomad_job_run", arguments: '{"job_id":"web"}' } }, { name: "infra_tools", arguments: { operation: "call", tool: "nomad_job_run", arguments: '{"job_id":"db"}' } }]),
+  ]);
+  // Both calls carry the same id: rewrite the second block's id to the first's.
+  const message = (branch[1] as unknown as { message: { content: Array<{ id?: string }> } }).message;
+  message.content[2].id = message.content[1].id;
+  branch.push(...chain([toolResultEntry("r1", String(message.content[1].id), "infra_tools", "Evaluation complete", false)]));
+  const ledger = buildToolContext(branch).ledger;
+  for (const job of ['"web"', '"db"']) {
+    const record = ledger.commands.find((candidate) => candidate.command.includes(job));
+    assert.ok(record, job);
+    assert.equal(recallOutput(branch, ledger, { ref: record.id }).kind, "refused", `${job}: the result could be either call's`);
+  }
+});

@@ -7,6 +7,8 @@
  * marker is never dropped.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { REDACTED_COMMAND } from "../../ledger/handoff-commands.ts";
+import { toolRunText } from "../../ledger/handoff-observe.ts";
 
 export interface CondensedTranscript {
   text: string;
@@ -39,7 +41,7 @@ function textOf(content: unknown): string {
   return content.filter((block: Rec) => block.type === "text").map((block: Rec) => String(block.text ?? "")).join("\n");
 }
 
-/** The ledger's id for a bash command (C<n>), when it has one: the citable id, where T<n> is only the digest's. */
+/** The ledger's id for a command or a tool call (C<n>), when it has one: the citable id, where T<n> is only the digest's. */
 export type CommandIdOf = (command: string) => string | undefined;
 
 function callLine(id: string, name: string, args: Rec, commandIdOf?: CommandIdOf): string {
@@ -47,8 +49,11 @@ function callLine(id: string, name: string, args: Rec, commandIdOf?: CommandIdOf
     const commandId = commandIdOf?.(args.command);
     return `${id} → bash${commandId ? ` [${commandId}]` : ""}: ${oneLine(args.command).slice(0, CALL_CHARS)}`;
   }
-  if (typeof args.path === "string" && Object.keys(args).length <= 3) return `${id} → ${name} ${oneLine(args.path).slice(0, CALL_CHARS)}`;
-  return `${id} → ${name} ${oneLine(JSON.stringify(args)).slice(0, CALL_CHARS)}`;
+  const run = toolRunText(name, args);
+  const commandId = run === undefined || run === REDACTED_COMMAND ? undefined : commandIdOf?.(run);
+  const label = `${id} → ${name}${commandId ? ` [${commandId}]` : ""}`;
+  if (typeof args.path === "string" && Object.keys(args).length <= 3) return `${label} ${oneLine(args.path).slice(0, CALL_CHARS)}`;
+  return `${label} ${oneLine(JSON.stringify(args)).slice(0, CALL_CHARS)}`;
 }
 
 function resultBody(message: Rec, call: { name: string; path?: string } | undefined): string {

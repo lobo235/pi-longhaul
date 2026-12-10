@@ -86,3 +86,13 @@ test("condenseTranscript: a long whitespace run in a command stays linear (secur
     assert.ok(elapsedMs < 500, `took ${Math.round(elapsedMs)} ms`);
   }
 });
+
+test("condenseTranscript: a tool call the ledger knows carries its id too; a file tool's never does", () => {
+  const deploy = { operation: "call", tool: "nomad_job_run", arguments: '{"job":"web"}' };
+  const messages = [
+    { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "infra_tools", arguments: deploy }, { type: "toolCall", id: "c2", name: "read", arguments: { path: "a.md" } }], timestamp: 1 },
+  ] as unknown as AgentMessage[];
+  const { text } = condenseTranscript(messages, 100_000, (command) => (command === 'infra_tools nomad_job_run {"job":"web"}' ? "C4" : command === "read" ? "C9" : undefined));
+  assert.ok(text.split("\n").includes(`T1 → infra_tools [C4] ${JSON.stringify(deploy)}`), text);
+  assert.ok(text.split("\n").includes("T2 → read a.md"), text);
+});

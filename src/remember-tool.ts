@@ -76,7 +76,7 @@ const LESSON_PARAMETERS = Type.Object({
   evidence: EVIDENCE,
   target: Type.Optional(Type.String({ description: "For lift: the correction id, e.g. R2, or a rule Lesson, e.g. L3. For obsolete: the Lesson id." })),
   lesson: Type.Optional(Type.Boolean({ description: "true: also keep this correction or dead end as a project Lesson, shown to every later session in this project." })),
-  fix: Type.Optional(Type.String({ description: "For a dead-end Lesson: the C<n> of the command that worked instead." })),
+  fix: Type.Optional(Type.String({ description: "For a dead-end Lesson: the C<n> of the command or tool call that worked instead." })),
   supersedes: Type.Optional(Type.String({ description: "The Lesson this one replaces, e.g. L3. Your quote becomes the whole rule: join (with …) any part of L3 that still holds." })),
 });
 

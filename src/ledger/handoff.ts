@@ -43,6 +43,8 @@ export interface CommandRecord {
   note?: string;
   /** The text was cut to COMMAND_TEXT_CAP chars to fit the exact-half budget. */
   truncated?: boolean;
+  /** A call of a tool other than bash, recorded as `<tool> <arguments as JSON>`; its error flag is its exit code. */
+  tool?: true;
 }
 
 export interface ErrorRecord {
@@ -50,9 +52,9 @@ export interface ErrorRecord {
   id: string;
   /** The first matching line of the tool result plus up to three following lines, byte-exact. */
   signature: string;
-  /** The command whose result carried it; undefined for a non-bash tool's error. */
+  /** The run whose result carried it (a command, or a tool call as CommandRecord records it); undefined for an error of pi's file tools. */
   sourceCommand?: string;
-  /** Flipped by a later zero exit of the source command (or, on a record an older compactor wrote, by its note). */
+  /** Flipped by a later zero exit of the source run (or, on a record an older compactor wrote, by its note). */
   resolved: boolean;
   lastSeenPass: number;
   /** As on CommandRecord: carried and rendered, never written here. */
