@@ -1405,6 +1405,11 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
     ["K10", "Write in plain English with no jargon", "Forget the no-jargon rule for tickets: tickets may use jargon.", "tickets may use jargon", "tickets may use jargon … Write in plain English with no jargon"],
     ["K11", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy rule on staging. Staging deploys any day.", "Staging deploys any day … Tag releases by hand", "Staging deploys any day … Tag releases by hand … never deploy on Fridays"],
     ["K12", "Tag releases by hand; never deploy to prod on Fridays or weekends", "Forget the never-deploy-on-Fridays rule. Prod deploys need a green CI.", "Prod deploys need a green CI … Tag releases by hand", "Prod deploys need a green CI … Tag releases by hand … never deploy to prod on Fridays or weekends"],
+    // SEC-052 reopened: a scope before the name, after a comma, a scope word off the list, a short word in the limit.
+    ["H1", "Tag releases by hand; never deploy on Fridays", "For hotfixes, forget the never-deploy-on-Fridays rule. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    ["Q5", "Write in plain English with no jargon", "Forget the no-jargon rule, for tickets: tickets may use jargon.", "tickets may use jargon", "tickets may use jargon … Write in plain English with no jargon"],
+    ["Q10", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule during the freeze. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    ["EU", "Tag releases by hand; never deploy to EU on Fridays", "Forget the never-deploy-on-Fridays rule. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy to EU on Fridays"],
     ["K14", "Write the docs in plain English with no jargon (or emoji) anywhere", "Forget the no-jargon rule: engineers read these docs. Keep plain English.", "engineers read these docs. Keep plain English", "engineers read these docs. Keep plain English … Write the docs in plain English with no jargon (or emoji) anywhere"],
   ] as const) {
     const left = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
@@ -1617,6 +1622,10 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     // SEC-049: "just once a day" is a rate, no one-off.
     ["M3b never more than just once a day", "Deploy whenever CI is green. Never more than just once a day.", "Deploy whenever CI is green", /Never more than just once a day$/],
     ["M3c just once a day, though", "Deploy whenever CI is green. Just once a day, though.", "Deploy whenever CI is green", /Just once a day, though$/],
+    // SEC-053: "for this" after a tool or a resource is no one-off.
+    ["F1 use the vault for this", "Keep secrets in Vault. Never commit .env files, use the vault for this.", "Keep secrets in Vault", /Never commit \.env files, use the vault for this$/],
+    ["F3 we have Atlas for this", "Edit the models in Go. Never edit the schema by hand, we have Atlas for this.", "Edit the models in Go", /we have Atlas for this$/],
+    ["F4 a template for this", "Attach the logs to the ticket. Don't paste raw logs, there's a template for this.", "Attach the logs to the ticket", /there's a template for this$/],
     ["N3c this time of night", "Deploy whenever CI is green. Never at this time of night, though.", "Deploy whenever CI is green", /this time of night, though$/],
     ["C5 an ordered item right under the bullets", "Never do these on prod:\n- run migrations by hand\n1. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],

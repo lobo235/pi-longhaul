@@ -250,7 +250,7 @@ function partsAround(slice: string, oldRule: string): string[] {
  * lead whose words before the colon hold a "never" or a restriction.
  */
 /** A one-off: "for this change only", "this time", "just once" (not "just once a day", a rate). It governs nothing (round 15). */
-const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\b(?:for|on|in) this (?:page|file|service|branch|module|report) only\b|\bfor this(?=[\s.!]*$)|\bthis (?:time(?! of)|once)\b|\bjust once(?!\s+(?:a|an|per|every)\b)/i;
+const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\b(?:for|on|in) this (?:page|file|service|branch|module|report) only\b|\b(?:change|touch|edit|modify|update|alter)\w*\s+(?:[\w'-]+\s+){0,3}?for this(?=[\s.!]*$)|\bthis (?:time(?! of)|once)\b|\bjust once(?!\s+(?:a|an|per|every)\b)/i;
 const ONE_OFF_SCOPE = new RegExp(String.raw`(?:\bonly\s+)?(?:${ONE_OFF.source})(?:\s+only\b)?`, "gi");
 const GOVERNING: Governing = {
   governs: (sentence) => { const lead = opening(sentence); return !ONE_OFF.test(sentence) && (NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence)); },
@@ -446,19 +446,30 @@ function namesItsLimit(message: string, part: string): boolean {
   if (!object) return false;
   const stem = stemsOf(object.toLowerCase())[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const named = new RegExp(String.raw`\b${limits[0][0].replace(/\s+/g, "[\\s-]+")}[\s-]+${stem}`, "i");
-  const stemsIn = (text: string) => new Set(liftWordsOf(text).flatMap((word) => stemsOf(word)));
+  const stemsIn = (text: string) => new Set(namingWords(text).flatMap((word) => stemsOf(word)));
   const covers = (words: string[], forms: ReadonlySet<string>) => words.every((word) => NEGATION.test(word) || stemsOf(word).some((form) => forms.has(form)));
-  // The name and the limit cover each other, word for word: "the never-deploy-by-hand rule" is not "never deploy on
-  // Fridays", nor "the never-deploy-on-Fridays rule" "… on Fridays or weekends", nor "the no-jargon rule" "no jargon
-  // (or emoji)" (SEC-051, SEC-052). No qualifier follows it: "the no-jargon rule for tickets" is another rule.
-  const limitWords = liftWordsOf(limit).filter((word) => !/^(?:anywhere|ever|again|all|whatsoever)$/.test(word));
+  // The name and the limit cover each other, word for word ("the never-deploy-by-hand rule" is not "never deploy on
+  // Fridays", nor "the never-deploy-on-Fridays rule" "never deploy to EU on Fridays"), and the clause that names it
+  // says nothing else ("For hotfixes, forget …", "… rule during the freeze"): any other word may scope the withdrawal,
+  // and the withdrawal question decides it (SEC-051, SEC-052).
+  const limitWords = namingWords(limit).filter((word) => !/^(?:anywhere|ever|again|all|whatsoever)$/.test(word));
   return [...message.matchAll(NAMED_RULE)].some((name) => {
     const at = named.exec(name[0]);
     if (!at) return false;
-    const nameText = name[0].slice(at.index);
-    const after = message.slice(name.index! + name[0].length);
-    return !/^\s+(?:for|on|in|at|when|about|to|with|under|inside|outside|across|within|of)\b/i.test(after) && covers(liftWordsOf(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
+    const from = name.index! + at.index, to = name.index! + name[0].length;
+    const nameText = message.slice(from, to);
+    const clauseStart = Math.max(...[".", "!", "?", ";", "\n"].map((mark) => message.lastIndexOf(mark, from - 1))) + 1;
+    const clauseEnd = to + Math.max(0, message.slice(to).search(/[.!?;:\n]|$/));
+    const said = namingWords(`${message.slice(clauseStart, from)} ${message.slice(to, clauseEnd)}`).filter((word) => !WITHDRAWING.test(word));
+    return !said.length && covers(namingWords(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
   });
+}
+/** Words that can name or scope a rule: lift-words' content words, any scope word, and a short word such as "EU". */
+const SCOPE_WORD = /^(?:for|on|in|at|during|until|till|except|unless|if|when|whenever|but|only|after|before|between|beyond|within|while|where)$/;
+const SMALL_WORD = new Set(["a", "an", "i", "me", "we", "us", "my", "it", "is", "to", "of", "by", "as", "so", "or", "no", "do", "be", "up", "ok", "oh"]);
+const WITHDRAWING = /^(?:drop|dropped|remove|removed|retire|retired|delete|deleted)$/;
+function namingWords(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => SCOPE_WORD.test(word) || (word.length >= 3 ? liftWordsOf(word).length > 0 : !SMALL_WORD.has(word)));
 }
 /**
  * The user's words that put a word of a part that is no guard under a "no" or a "never" ("no panics" against "it may
