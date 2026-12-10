@@ -796,8 +796,9 @@ function stepper(entries: ReturnType<typeof userEntry>[], lessons: Record<string
     const { tool, ctx, pi, emitted } = setup(ENABLED, chain(branch));
     typed(pi, lessons);
     const result = await exec(tool, params, ctx);
-    branch = [...branch, toolResultEntry(`r${branch.length}`, `c${branch.length}`, "longhaul_remember", result.content[0].text, !result.details.ok, result.details)];
-    return { text: result.content[0].text, lesson: sent(emitted)[0] as { text?: string; quote?: string; evidence?: Array<{ id: string }> } | undefined };
+    const lesson = sent(emitted)[0] as { action?: string; target?: string; text?: string; quote?: string; evidence?: Array<{ id: string }> } | undefined;
+    branch = [...branch, toolResultEntry(`r${branch.length}`, `c${branch.length}`, "longhaul_remember", result.content[0].text, !result.details.ok, result.details), ...(lesson ? [customEntry(`l${branch.length}`, "compaction-state.lesson", lesson)] : [])];
+    return { text: result.content[0].text, lesson };
   };
 }
 const STDLIB = { L7: { text: "the inventory package stays stdlib only, but the tests may use pytest", type: "rule" } };
@@ -878,7 +879,20 @@ test("words that replace a rule rather than withdraw it are a supersede, not a l
   assert.match((await call({ kind: "lift", target: "L3", quote: "no panics anywhere in this repo, cmd/ included" })).text, /^not remembered: a lift needs the user's words withdrawing a rule; .*`supersedes: L3`/);
   const params = { kind: "correction", quote: "no panics anywhere in this repo, cmd/ included", supersedes: "L3", lesson: true };
   assert.match((await call(params)).text, /leaves out "cmd\/linkcheck is a dev tool: it may panic on a read error"/);
-  assert.match((await call(params)).text, /Lesson sent: rule superseding L3/);
+  // Rounds 9-11: the same words already went out superseding L5, so a second copy would be a duplicate rule.
+  const retired = await call(params);
+  assert.match(retired.text, /Lesson sent: obsolete L3, replaced by the rule this session already sent/);
+  assert.deepEqual([retired.lesson?.action, retired.lesson?.target, retired.lesson?.evidence?.map((item) => item.id)], ["obsolete", "L3", ["u1"]]);
+});
+
+// Round 11 (linkcheck): the guard's forbidden word in the user's quoted words made carrying it one-way, while leaving
+// it out still asked for two shared words, so the two refusals would have sent the model back and forth.
+test("a guard whose forbidden word the user's quoted words name is theirs to drop: left out, it is named once and dropped", async () => {
+  const said = "Update to the panic rule: no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1.";
+  const rule = "no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1";
+  const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L6: { text: "never panic in library code under internal/", type: "rule" } });
+  assert.match((await call({ kind: "correction", quote: rule, supersedes: "L6", lesson: true })).text, /leaves out "never panic in library code under internal\/", which the user's quoted words speak about \(panic\)/);
+  assert.match((await call({ kind: "correction", quote: rule, supersedes: "L6", lesson: true })).text, /Lesson sent: rule superseding L6/);
 });
 
 // Security re-review SEC-011 and SEC-012.

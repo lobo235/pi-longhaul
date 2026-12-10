@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
+import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, retiredAlongside, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -173,18 +173,20 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   const confirmed = (target: string, clauses: readonly string[]) => { const seen = namedBefore(target); return clauses.every((clause) => seen.includes(clause)); };
   const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed });
   if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target, ...(body.named && { named: body.named }) } } } : refused(body.error, "lesson");
-  const repeat = repeatOf(branch, body.value);
+  const alongside = retiredAlongside(branch, body.value, lookup);
+  const value = alongside ?? body.value;
+  const repeat = repeatOf(branch, value);
   if (repeat) return refused(`this repeats a Lesson this session already sent ("${repeat.slice(0, 200)}"); it is kept once.`, "lesson-repeat");
   // The carrying write cites what the Lesson resolved to: a command named by its text is a C<n> there too.
   // A rule joined from several messages is carried by its newest part, the one the session state does not hold yet.
-  const newest = body.value.evidence.reduce((best, item) => (Number(item.id.slice(1)) > Number(best.id.slice(1)) ? item : best), body.value.evidence[0]);
-  const cited = body.value.type === "gotcha" ? { ...params, evidence: body.value.evidence[0].id } : (params.quote ?? params.text ?? "").trim() !== newest.text ? { ...params, quote: newest.text, text: undefined } : params;
-  const carrier = body.value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, cited, branch, config);
+  const newest = value.evidence.reduce((best, item) => (Number(item.id.slice(1)) > Number(best.id.slice(1)) ? item : best), value.evidence[0]);
+  const cited = value.type === "gotcha" ? { ...params, evidence: value.evidence[0].id } : (params.quote ?? params.text ?? "").trim() !== newest.text ? { ...params, quote: newest.text, text: undefined } : params;
+  const carrier = value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, cited, branch, config);
   if (!carrier.ok) return carrier.answer;
-  const event: LessonEvent = dropUndefined({ v: 1, ...body.value, cwd: ctx.cwd, ...(await whereOf((command, args, options) => pi.exec(command, args, options), ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });
+  const event: LessonEvent = dropUndefined({ v: 1, ...value, cwd: ctx.cwd, ...(await whereOf((command, args, options) => pi.exec(command, args, options), ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });
   pi.appendEntry(LESSON_ENTRY_TYPE, event);
   pi.events.emit(LESSON_CHANNEL, event);
-  const what = event.action === "obsolete" ? `obsolete ${event.target}` : `${event.type}${event.supersedes ? ` superseding ${event.supersedes}` : ""}`;
+  const what = alongside ? `obsolete ${event.target}, replaced by the rule this session already sent` : event.action === "obsolete" ? `obsolete ${event.target}` : `${event.type}${event.supersedes ? ` superseding ${event.supersedes}` : ""}`;
   const text = `${carrier.text ? `${carrier.text}\n` : ""}Lesson sent: ${what} (${written + 1} of ${cap} ${write === "new" ? "new" : "changes"} this session).`;
   return { content: [{ type: "text", text }], details: { ok: true, remaining: carrier.outcome?.remaining, lesson: event } };
 }

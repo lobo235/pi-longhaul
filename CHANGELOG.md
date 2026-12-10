@@ -45,6 +45,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
   before their "only after a review", is refused with the words to quote with it, for every rule, superseding or not:
   a `never` anywhere in the sentence, a condition in the quote's clause or opening another, a short `Never.` or `Not on
   Fridays.` right after it, and the heading of a list ("Never do these:") one item is quoted from.
+- **One statement that replaces two rules keeps one copy.** "No panics anywhere in this repo, cmd/ included" replaced
+  two rules in every linkcheck run, and both supersedes went out, so the wiki held the same rule twice. A supersede
+  whose words this session already sent superseding another rule now goes out as its target's retirement.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on

@@ -88,6 +88,23 @@ export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: stri
 }
 
 /**
+ * A supersede whose words this session already sent superseding another rule: one statement of the user's replaced
+ * both (rounds 9-11 kept two identical rules). It goes out as the target's retirement with the same evidence: the
+ * supersede checks already held each of the target's parts against the user's words. Not when the target is a rule
+ * this session sent, which a supersede quoting part of it narrows.
+ */
+export function retiredAlongside(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, body: LessonBody, lookup?: LessonLookup): LessonBody | undefined {
+  if (body.action !== "supersede" || !body.text || !body.supersedes) return undefined;
+  const target = lookup?.(body.supersedes)?.text;
+  const sentHere = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []));
+  if (target === undefined || sentHere.some((earlier) => earlier.text !== undefined && words(earlier.text) === words(target))) return undefined;
+  const lastChange = sentHere.map((earlier) => earlier.action !== "record").lastIndexOf(true);
+  const mine = words(body.text);
+  const covering = sentHere.slice(Math.max(lastChange, 0)).find((earlier) => earlier.action === "supersede" && earlier.supersedes !== body.supersedes && earlier.type === body.type && earlier.text && words(earlier.text).includes(mine));
+  return covering && { action: "obsolete", quote: body.quote, evidence: body.evidence, target: body.supersedes };
+}
+
+/**
  * A question to whatever keeps the project's Lessons (a wiki adapter, say): it sets `text` in place, synchronously, when it
  * knows the Lesson. Longhaul never fetches a Lesson itself; with no listener the text stays unknown.
  */
@@ -334,7 +351,8 @@ function restates(part: string, said: ReadonlySet<string>): boolean {
   const shared = sharedWords(part, said).length;
   return shared >= 2 && shared * 2 > meaningWords(part).size;
 }
-const touches = (part: string, said: ReadonlySet<string>) => sharedWords(part, said).length >= (NEGATION.test(part) ? Math.min(2, meaningWords(part).size) : 1);
+// What the quoted words decide is always touched, so "theirs decide it" and "it still holds" never alternate.
+const touches = (part: string, said: ReadonlySet<string>) => restates(part, said) || sharedWords(part, said).length >= (NEGATION.test(part) ? Math.min(2, meaningWords(part).size) : 1);
 const sharedWords = (part: string, said: ReadonlySet<string>) => [...meaningWords(part)].filter((word) => said.has(word));
 
 /** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */

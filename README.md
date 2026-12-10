@@ -296,7 +296,9 @@ frames a kept part with words of its own choosing ("You don't need to … run th
 sentence of the user's as a rule ("force-push to the main branch, except for release tags, is what Bob did"). The listener's own
 check sees what it stores. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
 retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
-`supersedes` it. A refused lift or
+`supersedes` it. A supersede whose words this session already sent superseding another rule goes out as its
+target's retirement (`obsolete`, with the same evidence), so one statement of the user's that replaces two rules
+keeps one copy; a rule this session sent is still narrowed by a supersede quoting part of it. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
