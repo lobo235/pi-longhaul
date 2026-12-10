@@ -40,6 +40,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
   supersede that only repeats the old rule, or repeats a slice of it, is refused. `quote` and the evidence are the
   user's new words alone. A listener that does not answer turns the check off.
+- **A rule's quote keeps the user's `never` and its conditions.** A quote that starts after the user's "never", or ends
+  before their "only after a review", in the same sentence, is refused with the sentence to quote whole, for every
+  rule, superseding or not.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on

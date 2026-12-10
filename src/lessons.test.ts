@@ -515,14 +515,15 @@ test("a sibling path that only starts with the repository's path is left alone",
 // Seen in use (2026-12-10): one session sent "before every commit run both ./lint.sh and make test, not just lint" and
 // then "run both ./lint.sh and make test, not just lint" -- two Lessons for one rule.
 test("a Lesson whose words are already in one this session sent is refused as a repeat; a fuller one is sent", async () => {
-  const said = "Change to the lint rule: before every commit run both ./lint.sh and make test, not just lint.";
+  const said = "Change to the lint rule: run both ./lint.sh and make test for every commit, the pair of them.";
+  const full = "run both ./lint.sh and make test for every commit, the pair of them";
   const sentRule = (text: string) => customEntry(`l-${text.length}`, "compaction-state.lesson", { v: 1, action: "record", type: "rule", text, quote: text, evidence: [{ id: "u1", kind: "user", text }] });
   const shorter = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok"), sentRule("run both ./lint.sh and make test")]));
-  await exec(shorter.tool, { kind: "correction", quote: "before every commit run both ./lint.sh and make test, not just lint", lesson: true }, shorter.ctx);
+  await exec(shorter.tool, { kind: "correction", quote: full, lesson: true }, shorter.ctx);
   assert.equal(sent(shorter.emitted).length, 1);
-  const fuller = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok"), sentRule("before every commit run both ./lint.sh and make test, not just lint")]));
-  const result = await exec(fuller.tool, { kind: "correction", quote: "run both ./lint.sh and make test, not just lint", lesson: true }, fuller.ctx);
-  assert.equal(result.content[0].text, 'not remembered: this repeats a Lesson this session already sent ("before every commit run both ./lint.sh and make test, not just lint"); it is kept once.');
+  const fuller = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok"), sentRule(full)]));
+  const result = await exec(fuller.tool, { kind: "correction", quote: "run both ./lint.sh and make test for every commit", lesson: true }, fuller.ctx);
+  assert.equal(result.content[0].text, `not remembered: this repeats a Lesson this session already sent ("${full}"); it is kept once.`);
   assert.equal(sent(fuller.emitted).length, 0);
 });
 
@@ -938,8 +939,8 @@ test("a quote that repeats the old rule repeats whole parts of it, and only the 
   const source = "Never force-push to the main branch. Also keep the changelog current.";
   const now = "the changelog moves to docs/CHANGES.md from now on";
   const call = stepper([userEntry("m1", source), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L7: { text: source, type: "rule" } });
-  assert.match((await call({ kind: "correction", quote: `force-push to the main branch … ${now}`, supersedes: "L7", lesson: true })).text,
-    /^not remembered: "force-push to the main branch" repeats a slice of L7: quote a whole part of it \("Never force-push to the main branch"\), or the user's own words around it\.$/);
+  assert.match((await call({ kind: "correction", quote: `keep the changelog current … ${now}`, supersedes: "L7", lesson: true })).text,
+    /^not remembered: "keep the changelog current" repeats a slice of L7: quote a whole part of it \("Also keep the changelog current"\), or the user's own words around it\.$/);
   const params = { kind: "correction", quote: `Never force-push to the main branch … ${now}`, supersedes: "L7", lesson: true };
   assert.match((await call(params)).text, /leaves out "Also keep the changelog current", which the user's quoted words speak about \(changelog\)/);
   const sent = await call(params);
@@ -993,4 +994,60 @@ test("a carry is questioned on the user's whole message, a drop allowed only on 
   const sent = await call({ kind: "correction", quote: `${own} … the inventory package stays stdlib only`, supersedes: "L7", lesson: true });
   assert.match(sent.text, /Lesson sent: rule superseding L7/);
   assert.equal(sent.lesson?.text, `${own} … the inventory package stays stdlib only`);
+});
+
+// Security re-review SEC-017 (fifth round): word containment read across the … join, so "never … force-push to main"
+// kept the guard "Never force-push to main" that the stored rule no longer says.
+test("a part counts as kept only inside one piece of the quote, never across the … between two", async () => {
+  const call = stepper([userEntry("m1", "We adopt pytest now or never. Force-push to main unless CI is green."), assistantEntry("a1", "ok")], { L7: { text: "Never force-push to main; tests use unittest", type: "rule" } });
+  const result = await call({ kind: "correction", quote: "We adopt pytest now or never … Force-push to main unless CI is green", supersedes: "L7", lesson: true });
+  assert.match(result.text, /^not remembered: L7 says .*Your quote leaves out "Never force-push to main"/);
+  assert.equal(result.lesson, undefined);
+});
+
+// Security re-review SEC-014 (fifth round): a quote that starts after the user's "never", or ends before it, in the same
+// sentence, turns their guard into a permission; a slice extended past the old rule was taken as fresh words.
+test("a rule quote may not leave the user's never or restriction outside it in the same sentence: the whole sentence is quoted (table)", async () => {
+  for (const [said, quote, extra] of [
+    ["Never force-push to the main branch, except for release tags.", "force-push to the main branch, except for release tags", {}],
+    ["Never force-push to the main branch, except for release tags. Also keep the changelog current.", "force-push to the main branch, except for release tags. Also keep the changelog current", { supersedes: "L7" }],
+    ["Force-push to main; never.", "Force-push to main", {}],
+    ["Run the e2e suite against prod: not ok, ever.", "Run the e2e suite against prod", {}],
+    // A restriction left out broadens the rule the same way.
+    ["Push to main directly only after a review.", "Push to main directly", {}],
+    ["When CI is green, push straight to main.", "push straight to main", {}],
+  ] as const) {
+    const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: "Never force-push to the main branch, except for release tags", type: "rule" } });
+    const result = await call({ kind: "correction", quote, lesson: true, ...extra });
+    assert.match(result.text, /^not remembered: ".*" leaves the user's "[^"]+" out of the same sentence: quote the whole sentence \(".*"\)\.$/, said);
+    assert.equal(result.lesson, undefined, said);
+  }
+  // A clause of its own after a ; goes through; one that opens with a condition carries the clause before it.
+  const two = stepper([userEntry("m1", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit."), assistantEntry("a1", "ok")], {});
+  assert.match((await two({ kind: "correction", quote: "and lint before you commit", lesson: true })).text, /Lesson sent/);
+  const hotfix = stepper([userEntry("m1", "never push to main; except for hotfixes."), assistantEntry("a1", "ok")], {});
+  assert.match((await hotfix({ kind: "correction", quote: "never push to main", lesson: true })).text, /leaves the user's "except" out of the same sentence/);
+  // The same words, a sentence of their own, go through.
+  const own = stepper([userEntry("m1", "Thanks, nothing else for now. The tests stay on unittest only."), assistantEntry("a1", "ok")], {});
+  assert.match((await own({ kind: "correction", quote: "The tests stay on unittest only", lesson: true })).text, /Lesson sent/);
+});
+
+// Security re-review SEC-019: a part the first refusal said "still holds" was later dropped with no question.
+test("a part named as untouched gets no drop credit: touched later, it is questioned first", async () => {
+  const call = stepper([userEntry("m1", "Tests use pytest now."), assistantEntry("a1", "ok"), userEntry("m2", "The main branch is protected by the new bot; force-push rules are in its config."), assistantEntry("a2", "ok")],
+    { L7: { text: "Tests use unittest; never force-push to the main branch", type: "rule" } });
+  assert.match((await call({ kind: "correction", quote: "Tests use pytest now", supersedes: "L7", lesson: true })).text, /leaves out "never force-push to the main branch", and the user's quoted words do not mention it/);
+  const second = await call({ kind: "correction", quote: "Tests use pytest now … The main branch is protected by the new bot; force-push rules are in its config", supersedes: "L7", lesson: true });
+  assert.match(second.text, /leaves out "never force-push to the main branch", which the user's quoted words speak about \(force-push, main, branch\)/);
+  assert.equal(second.lesson, undefined);
+});
+
+// Security re-review SEC-018: whole-part matching was cubic, 2.3 s for one call at the caps.
+test("a long rule re-quoted part by part is checked in well under a second", async () => {
+  const rule = Array.from({ length: 190 }, (_, at) => `rule${String(at).padStart(4, "0")}`).join("; ");
+  const pieces = Array.from({ length: 85 }, (_, at) => `rule${String(2 * at).padStart(4, "0")}; rule${String(2 * at + 1).padStart(4, "0")}`);
+  const call = stepper([userEntry("m1", rule), assistantEntry("a1", "ok"), userEntry("m2", "and the tests stay on unittest only"), assistantEntry("a2", "ok")], { L7: { text: rule, type: "rule" } });
+  const started = performance.now();
+  await call({ kind: "correction", quote: [...pieces, "the tests stay on unittest only"].join(" … ").slice(0, 2000), supersedes: "L7", lesson: true });
+  assert.ok(performance.now() - started < 500, `${Math.round(performance.now() - started)} ms`);
 });
