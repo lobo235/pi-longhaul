@@ -36,18 +36,19 @@ entries and log event types. Rendered state text, prompt wording and section lay
   `;`-separated piece, a side of `, but`) without naming it first. A part the user's quoted words never mention
   must be joined back with `…`, in its own words. One they speak about (a carried one: anywhere in their message) is named, left out or carried, and the next
   call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
-  it is put to the model before it goes; one the quoted words restate, or a guard whose forbidden word they name
-  ("no jargon … jargon is fine"), is theirs to decide and is never kept. A part is never split at a comma, a colon or
+  it is put to the model before it goes; one the quoted words restate (two shared words and most of its own) is theirs
+  to decide and is never kept. A guard (`never …`) leaves only by that question or a lift, never on shared words, so
+  a guard the user did not withdraw is not lost to one incidental word. A slice of the old rule quoted from the user's
+  words is carried as the old rule's whole parts, its "never" included. A part is never split at a comma, a colon or
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
   supersede that only repeats the old rule is refused. `quote` and the evidence are the
   user's new words alone. A listener that does not answer turns the check off.
-- **A rule's quote keeps the user's `never` and its conditions.** A quote that starts after the user's "never", or ends
-  before their "only after a review", is refused with the words to quote with it, for every rule, superseding or not:
-  a `never` anywhere in the sentence, a condition in the quote's clause or opening another, a short `Never.` or `Not on
-  Fridays.` right after it, and the heading of a list ("Never do these:") one item is quoted from.
-- **One statement that replaces two rules keeps one copy.** "No panics anywhere in this repo, cmd/ included" replaced
-  two rules in every linkcheck run, and both supersedes went out, so the wiki held the same rule twice. A supersede
-  whose words this session already sent superseding another rule now goes out as its target's retirement.
+- **A rule's quote keeps the user's `never` and its conditions.** A quote that started after the user's "never", or
+  ended before their "only after a review", stored the opposite rule. Every rule's quote is now stored as the user's
+  whole sentences, with the short sentences next to them that govern them (`Never.`, `Not on Fridays.`, `Only on
+  staging.`, one that opens with a `never` or a condition) and the headings of the list an item is quoted from
+  ("Never do these: … force-push to the main branch"). Nothing to quote again: the tool takes the words itself, and
+  refuses only a sentence longer than a Lesson.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on

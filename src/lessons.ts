@@ -13,6 +13,7 @@ import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
 import { withdrawsSomething } from "./store/lift-words.ts";
+import { headingsAbove, LIST_ITEM, sentenceAround, type Span } from "./widen.ts";
 import type { ToolContext } from "./tool-context.ts";
 
 export const LESSON_CHANNEL = "longhaul:lesson";
@@ -88,23 +89,6 @@ export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: stri
 }
 
 /**
- * A supersede whose words this session already sent superseding another rule: one statement of the user's replaced
- * both (rounds 9-11 kept two identical rules). It goes out as the target's retirement with the same evidence: the
- * supersede checks already held each of the target's parts against the user's words. Not when the target is a rule
- * this session sent, which a supersede quoting part of it narrows.
- */
-export function retiredAlongside(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, body: LessonBody, lookup?: LessonLookup): LessonBody | undefined {
-  if (body.action !== "supersede" || !body.text || !body.supersedes) return undefined;
-  const target = lookup?.(body.supersedes)?.text;
-  const sentHere = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []));
-  if (target === undefined || sentHere.some((earlier) => earlier.text !== undefined && words(earlier.text) === words(target))) return undefined;
-  const lastChange = sentHere.map((earlier) => earlier.action !== "record").lastIndexOf(true);
-  const mine = words(body.text);
-  const covering = sentHere.slice(Math.max(lastChange, 0)).find((earlier) => earlier.action === "supersede" && earlier.supersedes !== body.supersedes && earlier.type === body.type && earlier.text && words(earlier.text).includes(mine));
-  return covering && { action: "obsolete", quote: body.quote, evidence: body.evidence, target: body.supersedes };
-}
-
-/**
  * A question to whatever keeps the project's Lessons (a wiki adapter, say): it sets `text` in place, synchronously, when it
  * knows the Lesson. Longhaul never fetches a Lesson itself; with no listener the text stays unknown.
  */
@@ -145,76 +129,72 @@ const NEGATION = /\b(?:never|not|no|nor|neither|none|nothing|nobody|without|cann
 /** Text as its words alone, so "main" is never found inside "maintenance" (security re-review SEC-015). */
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 const within = (outer: string, inner: string) => wordsOf(outer).includes(wordsOf(inner));
-/** Whether `text` is whole parts of a rule, one or several in a row: a slice of one can leave its "never" behind. */
 /**
- * What the user said around a quoted part that the quote leaves out and that changes it: a "never" anywhere in its
- * sentence ("force-push to the main branch" from "Never force-push to the main branch", security re-review SEC-014), a
- * restriction in its own clause or a clause that opens with one ("Push to main" from "… only after a review"), a short
- * "Never." or a condition right after it, and the heading of the list it is an item of. Sentences end at . ! ? or a
- * line break; a ; or a colon does not end one ("Force-push to main; never."). The quote's other pieces from the same
- * message count as quoted, so a heading quoted with its item ("Never do these: … force-push") goes through.
+ * The user's pieces of a rule's quote, widened to what governs them (src/widen.ts): each piece becomes its whole
+ * sentence, with the sentences right after it that govern it and the headings of the list it is an item of, so a
+ * "never", an "only" or a heading cannot be left out by quoting around it (security re-reviews SEC-014, SEC-023,
+ * SEC-024). Pieces of one message come in the message's order, overlapping ones merged. A piece that is a slice of the
+ * old rule is a carry: it becomes the old rule's whole parts it overlaps, in their words (round 12: widened to the
+ * user's sentence it lost its "never", or pulled back the part the user had since withdrawn).
  */
-function contextLeftOut(quote: readonly QuotedPart[], context: ToolContext): string | undefined {
-  // Each piece found once, and each message's quoted pieces blanked once (150 pieces in a 200k message: 1.3 s otherwise).
-  const messages = new Map<string, { message: string; masked: string }>();
-  const found = quote.map((part) => {
-    const message = part.ordinal ? userWords(context, part.ordinal) : undefined;
-    const hit = message === undefined ? null : locate(part.text, message);
-    if (message === undefined || !hit) return hit;
-    const entry = messages.get(part.ordinal!) ?? { message, masked: message };
-    entry.masked = `${entry.masked.slice(0, hit.index)}${" ".repeat(hit[0].length)}${entry.masked.slice(hit.index + hit[0].length)}`;
-    messages.set(part.ordinal!, entry);
-    return hit;
+function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: string | undefined): QuotedPart[] | string {
+  const spans = new Map<string, Array<Span & { heading?: boolean }>>();
+  const order: Array<string | QuotedPart> = [];
+  const add = (part: QuotedPart) => order.some((entry) => typeof entry !== "string" && entry.text === part.text) || order.push(part);
+  for (const part of asked) {
+    if (!part.ordinal) { add(part); continue; }
+    if (oldRule && within(oldRule, part.text)) { partsAround(part.text, oldRule).forEach((text) => add({ text })); continue; }
+    const message = userWords(context, part.ordinal);
+    const found = message === undefined ? null : locate(part.text, message);
+    if (!message || !found) return `"${part.text.slice(0, 160)}" is not in the user's message ${part.ordinal} as written: quote their words exactly.`;
+    const sentence = sentenceAround(message, found.index, found.index + found[0].length, governs, leadsIn);
+    const headings = sentence && headingsAbove(message, sentence.start);
+    if (!sentence || !headings) return `the user's sentence around "${part.text.slice(0, 160)}" ${sentence ? "is too far below its list's heading" : "is longer than a Lesson"}: quote words from a shorter one.`;
+    const item = LIST_ITEM.exec(message.slice(sentence.start, sentence.start + 16));
+    if (!spans.has(part.ordinal)) { spans.set(part.ordinal, []); order.push(part.ordinal); }
+    spans.get(part.ordinal)!.push(...headings.map((span) => ({ ...span, heading: true })), { start: sentence.start + (item?.[0].length ?? 0), end: sentence.end });
+  }
+  return order.flatMap((entry) => {
+    if (typeof entry !== "string") return [entry];
+    const message = userWords(context, entry)!;
+    const merged: Array<Span & { heading?: boolean }> = [];
+    for (const span of spans.get(entry)!.sort((left, right) => left.start - right.start)) {
+      const last = merged[merged.length - 1];
+      if (last && span.start <= last.end) merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, span.end), heading: last.heading && span.heading };
+      else merged.push({ ...span });
+    }
+    // A sentence's closing period is dropped, as a quote leaves it; a ? or ! is kept, it can be what the words mean.
+    return merged.map((span) => ({ ordinal: entry, text: message.slice(span.start, span.end).replace(/\s+/g, " ").trim().replace(/(?<!\.)[.;]$/, ""), heading: span.heading }));
   });
-  for (const [at, part] of quote.entries()) {
-    if (!part.ordinal) continue;
-    const hit = found[at], entry = messages.get(part.ordinal);
-    const cut = hit && entry ? leftOutAround(part, hit, entry.message, entry.masked) : `"${part.text.slice(0, 160)}" is not in the user's message ${part.ordinal} as written: quote their words exactly.`;
-    if (cut) return cut;
-  }
-  return undefined;
 }
 
-function leftOutAround(part: QuotedPart, found: RegExpExecArray, message: string, masked: string): string | undefined {
-  const start = found.index, end = start + found[0].length;
-  // No quote is longer than a Lesson, so nothing past this reach is a sentence it could take whole (SEC-020: linear).
-  const before = masked.slice(Math.max(0, start - LESSON_TEXT_MAX), start), after = masked.slice(end, end + LESSON_TEXT_MAX);
-  const span = (from: number, to: number) => `"${message.slice(from, to).replace(/\s+/g, " ").trim().slice(0, 300)}"`;
-  const quoted = `"${part.text.slice(0, 160)}"`;
-
-  const lines = before.split("\n");
-  if (LIST_ITEM.test(`${lines[lines.length - 1]}${part.text}`)) {
-    let at = lines.length - 2;
-    while (at >= 0 && (LIST_ITEM.test(lines[at]) || !lines[at].trim())) at--;
-    const heading = at >= 0 ? lines[at].trim() : "";
-    if (heading.endsWith(":") && (NEGATION.test(heading) || RESTRICTION.test(heading))) return `${quoted} leaves out the heading of the user's list, "${heading.slice(0, 160)}": quote it with the item ("${heading.slice(0, 160)} … ${part.text.slice(0, 160)}").`;
-  }
-
-  // A ; ends the reach too, as it ends a part, unless the clause across it has no words of its own or opens with a
-  // condition: "Force-push to main; never." and "never push to main; except for hotfixes" stay one rule.
-  const bound = (clause: string) => meaningWords(clause).size === 0 || opens(clause);
-  const heads = before.split(SENTENCE_END).pop()!.split(";");
-  let head = heads.pop()!;
-  for (let lead = head.trim() ? head : part.text; heads.length && (opens(lead) || bound(heads[heads.length - 1])); head = `${lead};${head}`) lead = heads.pop()!;
-  const [sentenceRest, next = ""] = after.split(SENTENCE_END);
-  const tails = sentenceRest.split(";");
-  let tail = tails[0];
-  for (let at = 1; at < tails.length && bound(tails[at]); at++) tail += `;${tails[at]}`;
-  const clausesBefore = head.split(/[,:;]/), clausesAfter = tail.split(/[,:;]/);
-  const condition = [...clausesBefore.slice(0, -1), ...clausesAfter.slice(1)].map((clause) => CONDITION.exec(unjoined(clause))?.[0]).find(Boolean);
-  const word = NEGATION.exec(head)?.[0] ?? NEGATION.exec(tail)?.[0] ?? RESTRICTION.exec(`${clausesBefore[clausesBefore.length - 1]} ${clausesAfter[0]}`)?.[0] ?? condition;
-  if (word) return `${quoted} leaves the user's "${word}" out of the same sentence: quote the whole sentence (${span(start - head.length, end + tail.length)}).`;
-  const short = meaningWords(next).size <= 2 && (NEGATION.test(next) || RESTRICTION.test(next));
-  if (next.trim() && (short || opens(next))) return `${quoted} leaves out the user's "${next.trim().slice(0, 160)}" right after it: quote both (${span(start, end + sentenceRest.length + 1 + next.length)}).`;
-  return undefined;
+/** The parts of `oldRule` (partsOf) that a slice of it overlaps, by their words' place in the rule. */
+function partsAround(slice: string, oldRule: string): string[] {
+  const rule = wordsOf(oldRule);
+  const place = (text: string, from: number) => { const words = wordsOf(text); const start = rule.indexOf(words, from); return start < 0 ? undefined : { start, end: start + words.length - 1 }; };
+  const piece = place(slice, 0)!;
+  let from = 0;
+  return partsOf(oldRule).filter((part) => {
+    const span = place(part, from);
+    if (!span) return false;
+    from = span.end - 1;
+    return span.start < piece.end - 1 && span.end - 1 > piece.start;
+  });
 }
+
+/** A sentence that governs the one before it: opens with a "never" or a condition, or is a fragment ("On Fridays, never."). */
+function governs(sentence: string): boolean {
+  const lead = unjoined(sentence).replace(/^[^\p{L}\p{N}]+/u, "");
+  return NEGATION.exec(lead)?.index === 0 || opens(lead) || fragment(sentence);
+}
+/** A sentence that governs the one after it: a lead-in ending in ":", or a fragment ("Only on staging."). */
+const leadsIn = (sentence: string) => /:\s*$/.test(sentence) || fragment(sentence);
+const fragment = (sentence: string) => distinct(meaningWords(sentence)).length <= 1 && (NEGATION.test(sentence) || RESTRICTION.test(sentence));
 
 /** Where a quote's words are in a message, however its spaces and line breaks fall, as the quote check finds them. */
 const locate = (text: string, message: string) => new RegExp(text.trim().split(/\s+/).map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).exec(message);
 const unjoined = (clause: string) => clause.trim().replace(/^(?:but|and)\s+/i, "");
 const opens = (clause: string) => CONDITION.test(unjoined(clause));
-const SENTENCE_END = /[.!?](?=\s|$)|\n/;
-const LIST_ITEM = /^\s*(?:[-*•+]|\d+[.)])\s/;
 
 const sameClause = (left: string, right: string) => left.toLowerCase().replace(/[.!]+$/, "").trim() === right.toLowerCase().replace(/[.!]+$/, "").trim();
 
@@ -316,7 +296,8 @@ function notAFailure(named: string, context: ToolContext): string | undefined {
  * own. A rule that binds after the user changed part of it is spread over two messages (2026-12-10).
  */
 /** A quoted part: the user's words in this session (`ordinal`), or a clause carried from the rule being superseded. */
-type QuotedPart = { text: string; ordinal?: string };
+/** A heading is in the rule's text, never its evidence: "Never:" alone is no quote of the user's (round 12). */
+type QuotedPart = { text: string; ordinal?: string; heading?: boolean };
 
 function quotedParts(asked: string, context: ToolContext, carried: readonly string[] = []): QuotedPart[] | undefined {
   const whole = context.index.resolve(asked);
@@ -345,15 +326,19 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
   const missing = parts.filter((part) => !pieces.some((piece) => within(piece, part)));
   return { touched: missing.filter((part) => touches(part, said)), untouched: missing.filter((part) => !touches(part, said)) };
 }
+// A guard leaves only when the model, asked, leaves it out: word overlap cannot tell "force-push to feature branches is
+// fine" from withdrawing "never force-push to main" (security re-review SEC-010). Other parts the quoted words mostly
+// restate ("Last reviewed: YYYY-MM" beside "Reviewed: YYYY-MM-DD") are the user's to decide.
 function restates(part: string, said: ReadonlySet<string>): boolean {
-  const guard = NEGATION.exec(part);
-  if (guard) return said.has([...meaningWords(part.slice(guard.index + guard[0].length))][0] ?? "");
+  if (NEGATION.test(part)) return false;
   const shared = sharedWords(part, said).length;
-  return shared >= 2 && shared * 2 > meaningWords(part).size;
+  return shared >= 2 && shared * 2 > distinct(meaningWords(part)).length;
 }
-// What the quoted words decide is always touched, so "theirs decide it" and "it still holds" never alternate.
-const touches = (part: string, said: ReadonlySet<string>) => restates(part, said) || sharedWords(part, said).length >= (NEGATION.test(part) ? Math.min(2, meaningWords(part).size) : 1);
-const sharedWords = (part: string, said: ReadonlySet<string>) => [...meaningWords(part)].filter((word) => said.has(word));
+// A non-guard part is touched on one shared word, so one the quoted words restate is always touched when left out.
+const touches = (part: string, said: ReadonlySet<string>) => sharedWords(part, said).length >= (NEGATION.test(part) ? Math.min(2, distinct(meaningWords(part)).length) : 1);
+const sharedWords = (part: string, said: ReadonlySet<string>) => distinct(new Set([...meaningWords(part)].filter((word) => said.has(word))));
+/** The words of a set counted once: "force-push" and its pieces "force" and "push" are one word (SEC-010). */
+const distinct = (words: ReadonlySet<string>) => [...words].filter((word) => ![...words].some((other) => other !== word && other.split("-").includes(word)));
 
 /** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */
 export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string, parts: readonly string[]) => boolean };
@@ -383,21 +368,20 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   // Only a rule's clauses are checked or carried: a gotcha's sentence is the agent's, and must not become a rule.
   const oldRule = old?.type === "rule" && typeof old.text === "string" ? old.text.slice(0, LESSON_TEXT_MAX) : undefined;
   const oldClauses = oldRule ? partsOf(oldRule) : [];
-  const parts = quotedParts((params.quote ?? params.text ?? "").trim(), context, oldClauses);
-  if (!parts) return fail(`a rule Lesson quotes the user: \`quote\` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …${oldRule ? `; a whole clause of ${supersedes} may be joined in its own words` : ""}).`);
+  const asked = quotedParts((params.quote ?? params.text ?? "").trim(), context, oldClauses);
+  if (!asked) return fail(`a rule Lesson quotes the user: \`quote\` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …${oldRule ? `; a whole clause of ${supersedes} may be joined in its own words` : ""}).`);
+  const parts = widened(asked, context, oldRule);
+  if (typeof parts === "string") return fail(parts);
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
-  const cut = contextLeftOut(parts, context);
-  if (cut) return fail(cut);
   const quoted = parts.map((part) => part.text).join(" … ");
-  // Round 9: the old rule re-quoted from the user's own earlier message is carried too, whoever's words it was once,
-  // and as whole parts only, like any carried part: a slice can leave its "never" behind (security re-review SEC-014).
-  const repeated = (part: QuotedPart) => Boolean(part.ordinal) && oldRule !== undefined && within(oldRule, part.text);
-  const fresh = parts.filter((part) => part.ordinal && !repeated(part));
+  if (quoted.length > LESSON_TEXT_MAX) return fail(`the user's whole sentences around your quote are longer than a Lesson (${LESSON_TEXT_MAX} characters): quote fewer of them.`);
+  // The old rule re-quoted from the user's own words was made its whole parts by `widened`: carried, like any.
+  const fresh = parts.filter((part) => part.ordinal && !part.heading);
   if (oldRule && !fresh.length) return fail(`your quote only repeats ${supersedes}: quote the user's words that change it, or there is nothing to supersede.`);
   // A carry is questioned on everything the user's messages say (round 10); a drop is allowed only on the words quoted.
   const heard = new Set(fresh.flatMap((part) => [...meaningWords(userWords(context, part.ordinal!) ?? part.text)]));
-  const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal || repeated(part)), fresh, heard, parts.map((part) => part.text), checks);
+  const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal), fresh, heard, parts.map((part) => part.text), checks);
   if (refusal) return refusal;
   // The quote and the evidence are the user's new words alone; carried parts are in `text`, for the listener to compare.
   return { ok: true, value: { action, type, text: quoted, quote: fresh.map((part) => part.text).join(" … "), evidence: fresh.map((part) => ({ id: part.ordinal!, kind: "user" as const, text: part.text })), supersedes } };
@@ -413,7 +397,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
 function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, pieces: string[], checks: RuleChecks): Resolved<LessonBody> | undefined {
   const said = meaningWords(fresh.map((part) => part.text).join(" "));
   const named = (part: string) => checks.confirmed?.(target, [part]) ?? false;
-  const speaks = (part: string, words: ReadonlySet<string>) => sharedWords(part, words).length >= Math.min(2, meaningWords(part).size);
+  const speaks = (part: string, words: ReadonlySet<string>) => sharedWords(part, words).length >= Math.min(2, distinct(meaningWords(part)).length);
   const carriedParts = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)));
   // The user's quoted words restate it, or name what a guard forbids: theirs decide it, and naming it earns no keep
   // (round 11: "no jargon" was kept beside "jargon is fine"). Otherwise a question, answered by sending it again.
