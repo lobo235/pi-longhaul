@@ -276,6 +276,9 @@ const commandsIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match
 // Narrow on purpose, each a shape seen more than once (2026-12-10); a small local model tried in their place rejected a
 // fifth of the good gotchas (evaluated 2026-12-10).
 const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|\b(?:tail|head)'s (?:exit )?status\b|\bbackticks?\b[^.;]{0,80}\b(?:double quotes|command[- ]substitut)|\bcommand[- ]substitut\w*[^.;]{0,40}\bbackticks?\b/i;
+// A tool fetched from this machine's own package set, or a PATH into its directories: what this machine lacks and
+// where it gets it, never the repository's own way (`nix develop`, `go run pkg@version`). Round 12: 22 of 65 gotchas.
+const HOST_FETCH = /\bnix\s+(?:shell|run)\b[^;&|`\n]*?\bnixpkgs#[\w.-]+|\bnix-shell\b[^;&|`\n]*?\s-p\s+[\w.-]+|\bPATH=["']?(?:\$\(|\$\{?(?:HOME|GOPATH)\b|~)[^\s:"']*/;
 const PROGRESS = /\b(?:is|are) now (?:fully |all )?(?:annotated|green|passing|complete|done|fixed|clean)\b|\b(?:green|passing|clean) again\b|\bneeded manual\b|\bI (?:fixed|kept|forgot|had to)\b/i;
 
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
@@ -292,6 +295,8 @@ function gotchaProblem(text: string, failure: LessonEvidence, fix: LessonEvidenc
   const commands = [fix.text, ...commandsIn(text)];
   const install = commands.map(packageInstall).find(Boolean);
   if (install) return `installing a tool or package is setup, done once, not a Lesson (\`${install.slice(0, 200)}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`;
+  const fetched = HOST_FETCH.exec(text)?.[0];
+  if (fetched) return `a tool fetched from this machine's packages (\`${fetched.slice(0, 200)}\`) is this machine's setup, not a fact about the repository: another machine has its own tools. If the repository runs the tool itself (\`go run pkg@version\`, \`npx\`, \`nix develop\`, a script or a target in it), record that way; otherwise no Lesson.`;
   const change = machineChange(fix.text, cwd, homedir());
   if (change) return `a gotcha's fix must work from inside the repository; ${fix.id} changes this machine (\`${change.slice(0, 200)}\`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.`;
   const told = commandsIn(text).map((command) => machineChange(command, cwd, homedir())).find(Boolean);

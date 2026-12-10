@@ -253,6 +253,8 @@ write hidden in a script, a variable, an alias or a shape it does not know is no
 gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal offers `supersedes` instead. A
 gotcha must teach something about the repository, so these are refused too, each with the reason: installing a tool
 or a package (setup, done once; running it without an install, such as `go run pkg@version` or `npx`, is fine), a
+tool fetched from this machine's packages in the text (`nix shell nixpkgs#pandoc -c make build`, `nix-shell -p`, a
+`PATH=` into this machine's directories: what one machine lacks is not the repository's; `nix develop` is fine), a
 path of this machine outside the repository, a session id (`C11`, `u4`, meaningless in a later session), a slip with
 the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double quotes, a file the
 write tool left without a final newline), progress (`is now green`), and a fix that only commits the work when

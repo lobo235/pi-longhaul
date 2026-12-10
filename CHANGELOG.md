@@ -65,7 +65,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
   package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
   (`C11`), slips with the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double
-  quotes, the write tool's missing final newline), progress (`is now green`), and a fix that only commits the work. The machine-change check also reads the gotcha's text now, and sees through wrappers (`env`,
+  quotes, the write tool's missing final newline), progress (`is now green`), a fix that only commits the work, and a
+  tool the text fetches from this machine's packages (`nix shell nixpkgs#pandoc -c make build`, a `PATH=` into its Go
+  bin): 22 of the 65 gotchas later test sessions sent, every one about what the test machine lacked. The machine-change check also reads the gotcha's text now, and sees through wrappers (`env`,
   `sh -c`, a subshell), full paths and a script fetched and run. Of 36 gotchas agents tried to record in test sessions, these and the machine-change check stop
   15 of the 16 that were wrong and none of the 20 that were right. A small local model tried as a judge instead
   (up to 4B parameters on CPU) wrongly rejected good ones or took seconds per gotcha, so none ships.

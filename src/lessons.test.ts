@@ -627,6 +627,33 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
   }
 });
 
+// Round 12, and 22 of 65 gotchas sent in the long test sessions: "pandoc is not installed on this machine; run
+// `nix shell nixpkgs#pandoc -c make build`". What this machine lacks, and where it fetches it, is no fact about the
+// repository; a fix the repository runs itself (`go run pkg@version`) is, and nix in the cited fix alone is how this
+// machine ran the check, not what the gotcha teaches.
+test("a gotcha that tells a later session to fetch a tool from this machine is refused (table)", async () => {
+  const HOST = /^not remembered: a tool fetched from this machine's packages \(`[^`]+`\) is this machine's setup/;
+  const cases: Array<[string, string, RegExp | undefined]> = [
+    ["nix shell in a code span", "make build fails with \"pandoc: not found\" on this machine; run `nix shell nixpkgs#pandoc -c make build` instead.", HOST],
+    ["nix shell in prose", "make build fails with \"pandoc: not found\"; nix shell nixpkgs#pandoc -c make build works.", HOST],
+    ["two packages", "The Makefile's bare `python`/`mypy` fail here; run checks as `nix shell nixpkgs#python3 nixpkgs#mypy -c make test`.", HOST],
+    ["nix-shell -p", "make typecheck fails without mypy; run `nix-shell -p mypy --run 'make typecheck'`.", HOST],
+    ["a PATH into this machine's Go bin", "golangci-lint is not on the default PATH here; run it as `PATH=\"$(go env GOPATH)/bin:$PATH\" golangci-lint run ./...`.", HOST],
+    ["the repository runs it", "`make lint` fails with \"staticcheck: No such file or directory\" because staticcheck is not installed; `go run` it at the pinned version.", undefined],
+    ["the repository's own nix", "make build needs pandoc; `nix develop -c make build` uses the repository's flake.", undefined],
+  ];
+  for (const [name, text, expected] of cases) {
+    const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+    const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    if (expected) assert.match(result.content[0].text, expected, name);
+    assert.equal(sent(emitted).length, expected ? 0 : 1, name);
+  }
+  // A good gotcha whose cited fix ran through nix only because of this machine still goes.
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("nix shell nixpkgs#python3 -c make check"));
+  await exec(tool, { kind: "dead-end", text: "make check catches broken links but not lines over 80 characters; run `awk 'length > 80' docs/*.md` before committing.", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.equal(sent(emitted).length, 1);
+});
+
 // Seen in use (2026-12-10): "C13 exited 2: docker: unknown command", "C3 — the export is …", "C3, C4", "last command: …".
 test("evidence that opens with an id, or with last command / last error, is read as that id; the words after it are the model's own (table)", async () => {
   for (const evidence of ["C1 exited 2: staticcheck is missing", "C1 — staticcheck is missing", "C1, C2", "last error: staticcheck: No such file"]) {
