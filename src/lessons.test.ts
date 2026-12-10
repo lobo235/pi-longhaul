@@ -568,7 +568,7 @@ test("a rule that supersedes one is refused when it drops words of the old rule;
   knowing(pi, { L7: "the inventory package stays stdlib only, but the tests may use pytest" });
   const call = { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true };
   const result = await exec(tool, call, ctx);
-  assert.equal(result.content[0].text, 'not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out inventory, package, stdlib. If part of L7 still holds, quote it too, joined with … to where the user said it. If the user\'s words replace all of L7, send the same call again.');
+  assert.equal(result.content[0].text, 'not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out "the inventory package stays stdlib only", and the user\'s words do not mention it. Unless they withdrew it, it still holds: join it to your quote with …, in L7\'s words or the user\'s. If the user\'s words replace all of L7, send the same call again.');
   assert.deepEqual((result.details.rejection as { code: string; target: string }), { code: "lesson-drops", detail: result.content[0].text.slice("not remembered: ".length), target: "L7" });
   assert.equal(sent(emitted.filter((item) => item.channel === "longhaul:lesson")).length, 0);
   const joined = await exec(tool, { ...call, quote: "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo" }, ctx);
@@ -637,4 +637,37 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
     if (expected) assert.equal(result.content[0].text, expected, name);
     assert.equal(sent(emitted).length, expected ? 0 : 1, name);
   }
+});
+
+// Seen in use (2026-12-10): "C13 exited 2: docker: unknown command", "C3 — the export is …", "C3, C4", "last command: …".
+test("evidence that opens with an id, or with last command / last error, is read as that id; the words after it are the model's own (table)", async () => {
+  for (const evidence of ["C1 exited 2: staticcheck is missing", "C1 — staticcheck is missing", "C1, C2", "last error: staticcheck: No such file"]) {
+    const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+    const result = await exec(tool, { kind: "dead-end", text: "make lint calls staticcheck bare; `go run` it at the pinned version instead.", evidence, fix: "C2", lesson: true }, ctx);
+    assert.match(result.content[0].text, /Lesson sent/, evidence);
+    assert.equal(sent(emitted).length, 1, evidence);
+  }
+});
+
+test("obsolete evidence that opens with an id or last command is read as that id (table)", async () => {
+  for (const evidence of ["C2 — npm ci works on the new lock", "last command: plain npm ci passes now"]) {
+    const { tool, ctx, emitted } = setup();
+    const result = await exec(tool, { kind: "obsolete", target: "L3", evidence, text: "plain npm ci works again on the new lock" }, ctx);
+    assert.equal(result.content[0].text, "Lesson sent: obsolete L3 (1 of 5 changes this session).", evidence);
+    assert.equal((sent(emitted)[0]?.evidence as Array<{ id: string }>)[0].id, "C2", evidence);
+  }
+});
+
+// A rule from an earlier session has no user words in this one: its clause can only be carried from the Lesson itself.
+test("a superseding rule may carry a clause of the old rule in its own words; at least one part must still be the user's", async () => {
+  const branch = chain([userEntry("m1", "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo."), assistantEntry("a1", "ok")]);
+  const { tool, ctx, pi, emitted } = setup(ENABLED, branch);
+  knowing(pi, { L7: "the inventory package stays stdlib only, but the tests may use pytest" });
+  const result = await exec(tool, { kind: "correction", quote: "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true }, ctx);
+  assert.match(result.content[0].text, /Lesson sent: rule superseding L7/);
+  const event = sent(emitted)[0] as { text: string; evidence: Array<{ id: string }> };
+  assert.equal(event.text, "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo");
+  assert.deepEqual(event.evidence.map((item) => item.id), ["u1"]);
+  const onlyOld = await exec(tool, { kind: "correction", quote: "the inventory package stays stdlib only … but the tests may use pytest", supersedes: "L7", lesson: true }, ctx);
+  assert.match(onlyOld.content[0].text, /^not remembered: a rule Lesson quotes the user/);
 });

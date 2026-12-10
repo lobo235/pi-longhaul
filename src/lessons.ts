@@ -130,6 +130,9 @@ const highestId = (records: ErrorRecord[]) =>
  * error no command produced falls back to the newest id.
  */
 function namedId(id: string, ledger: ToolContext["ledger"]): string {
+  // "C13 exited 2: …", "last command: …": models write the id and then say what it shows (2026-12-10).
+  const lead = /^([CEuq]\d+|last command|last error)(?![\w-])/.exec(id)?.[1];
+  if (lead && lead !== id) return namedId(lead, ledger);
   if (id === "last command") return ranLast(ledger.commands)?.id ?? id;
   if (id !== "last error") return /^[CEuq]\d+$/.test(id) ? id : ranLast(ledger.commands.filter((record) => record.command.trim() === id))?.id ?? id;
   const failed = ranLast(ledger.commands.filter((record) => exited(record, false)));
@@ -192,13 +195,21 @@ function notAFailure(named: string, context: ToolContext): string | undefined {
  * The user's words a rule quotes: one quote, or quotes from several messages joined with … (or ...), each checked on its
  * own. A rule that binds after the user changed part of it is spread over two messages (2026-12-10).
  */
-function quotedParts(asked: string, context: ToolContext): Array<{ text: string; ordinal: string }> | undefined {
+/** A quoted part: the user's words in this session (`ordinal`), or a clause carried from the rule being superseded. */
+type QuotedPart = { text: string; ordinal?: string };
+
+function quotedParts(asked: string, context: ToolContext, carried = ""): QuotedPart[] | undefined {
   const whole = context.index.resolve(asked);
   if (whole.ok) return [whole.quote];
   const pieces = asked.split(/\s*(?:…|\.\.\.)\s*/).filter(Boolean);
   if (pieces.length < 2) return undefined;
-  const parts = pieces.map((piece) => context.index.resolve(piece));
-  return parts.every((part) => part.ok) ? parts.map((part) => (part as { ok: true; quote: { text: string; ordinal: string } }).quote) : undefined;
+  const parts = pieces.map((piece): QuotedPart | undefined => {
+    const resolved = context.index.resolve(piece);
+    if (resolved.ok) return resolved.quote;
+    return piece.length >= 12 && carried.toLowerCase().includes(piece.toLowerCase()) ? { text: piece } : undefined;
+  });
+  // A rule is only ever the user's: carried clauses ride along with at least one of their words from this session.
+  return parts.every(Boolean) && parts.some((part) => part!.ordinal) ? (parts as QuotedPart[]) : undefined;
 }
 
 /** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */
@@ -225,18 +236,26 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
   // A rule: the words the correction itself is verified on, so a rule is only ever the user's.
-  const parts = quotedParts((params.quote ?? params.text ?? "").trim(), context);
-  if (!parts) return fail("a rule Lesson quotes the user: `quote` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …).");
+  const oldText = supersedes ? checks.lookup?.(supersedes) : undefined;
+  const parts = quotedParts((params.quote ?? params.text ?? "").trim(), context, oldText);
+  if (!parts) return fail(`a rule Lesson quotes the user: \`quote\` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …${oldText ? `; a clause of ${supersedes} may be joined in its own words` : ""}).`);
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
   const quoted = parts.map((part) => part.text).join(" … ");
   // Seen in every round (2026-12-10): a revision quoted alone, and the rest of the old rule was gone with it.
-  const old = supersedes && !checks.confirmed?.(supersedes) ? checks.lookup?.(supersedes) : undefined;
+  const old = supersedes && !checks.confirmed?.(supersedes) ? oldText : undefined;
   // A word the user's own message mentions, they addressed: kept or withdrawn ("forget the pytest allowance"), it is theirs.
-  const addressed = new Set(parts.flatMap((part) => [...meaningWords(userWords(context, part.ordinal) ?? part.text)]));
-  const dropped = old ? leftOut(old, quoted).filter((word) => !addressed.has(word)) : [];
-  if (dropped.length) return { ok: false, error: `${supersedes} says "${old!.slice(0, 300)}"; your quote leaves out ${dropped.slice(0, 8).join(", ")}. If part of ${supersedes} still holds, quote it too, joined with … to where the user said it. If the user's words replace all of ${supersedes}, send the same call again.`, code: "lesson-drops", target: supersedes };
-  return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: parts.map((part) => ({ id: part.ordinal, kind: "user", text: part.text })), supersedes } };
+  const addressed = new Set(parts.flatMap((part) => (part.ordinal ? [...meaningWords(userWords(context, part.ordinal) ?? part.text)] : [])));
+  const dropped = new Set(old ? leftOut(old, quoted).filter((word) => !addressed.has(word)) : []);
+  // Named as whole clauses: told a list of loose words, a model re-sent the call and lost "stdlib only" (round 5).
+  const clauses = (old ?? "").split(/\s*[;,:]\s*|\s+[—–]\s+/).map((clause) => clause.replace(/^(?:but|and|or|while|except)\s+/i, "").trim())
+    .filter((clause) => [...meaningWords(clause)].some((word) => dropped.has(word)));
+  if (clauses.length) {
+    const named = clauses.map((clause) => `"${clause.slice(0, 160)}"`).join(" and ");
+    const it = clauses.length > 1 ? "them" : "it";
+    return { ok: false, error: `${supersedes} says "${old!.slice(0, 300)}"; your quote leaves out ${named}, and the user's words do not mention ${it}. Unless they withdrew ${it}, ${it} still hold${it === "it" ? "s" : ""}: join ${it} to your quote with …, in ${supersedes}'s words or the user's. If the user's words replace all of ${supersedes}, send the same call again.`, code: "lesson-drops", target: supersedes };
+  }
+  return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: parts.flatMap((part) => (part.ordinal ? [{ id: part.ordinal, kind: "user" as const, text: part.text }] : [])), supersedes } };
 }
 
 function obsoleteBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {
