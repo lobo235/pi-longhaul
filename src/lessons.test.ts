@@ -48,8 +48,13 @@ function session() {
   ]);
 }
 
+/** A listener that keeps this folder's Lessons, as the wiki adapter does for a project it knows. */
+const keepsAll = (pi: { events: { on: (channel: string, handler: (data: unknown) => unknown) => unknown } }) =>
+  pi.events.on("longhaul:lesson-kept", (query) => { Object.assign(query as object, { kept: true }); });
+
 function setup(config: string | undefined = ENABLED, branch = session()) {
   const fake = fakePi({ exec: gitOnMain });
+  keepsAll(fake.pi);
   registerRememberTool(fake.pi, { readConfig: () => config, now });
   const tool = fake.tools.find((candidate) => candidate.name === "longhaul_remember")!;
   return { ...fake, tool, ctx: fakeCtx({ branch, cwd: "/work/example" }).ctx };
@@ -60,7 +65,7 @@ test("a dead end marked as a Lesson is remembered AND goes out on longhaul:lesso
   const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx);
   assert.match(result.content[0].text, /^remembered X1 /);
   assert.match(result.content[0].text, /Lesson sent: gotcha \(1 of 5 new this session\)/);
-  assert.deepEqual(emitted, [{
+  assert.deepEqual(emitted.filter((item) => item.channel === "longhaul:lesson"), [{
     channel: "longhaul:lesson",
     data: {
       v: 1, action: "record", type: "gotcha", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps",
@@ -101,7 +106,7 @@ test("a Lesson rests on evidence code can check: what each type accepts, and the
     const result = await exec(tool, { ...params, lesson: true }, ctx);
     if (expected instanceof RegExp) {
       assert.match(result.content[0].text, expected, name);
-      assert.equal(emitted.length + entries.length, 0, `${name}: a refused Lesson writes nothing, its carrier included`);
+      assert.equal(sent(emitted).length + entries.length, 0, `${name}: a refused Lesson writes nothing, its carrier included`);
       continue;
     }
     const [event] = sent(emitted);
@@ -145,7 +150,7 @@ test("the first four Lessons replayed: a decision is never a Lesson, a gotcha ne
       assert.equal(entries.filter((entry) => entry.customType === "compaction-state.lesson").length, 0, `${name}: no Lesson entry`);
     } else if (expected instanceof RegExp) {
       assert.match(result.content[0].text, expected, name);
-      assert.equal(emitted.length + entries.length, 0, `${name}: a refused Lesson writes nothing, its carrier included`);
+      assert.equal(sent(emitted).length + entries.length, 0, `${name}: a refused Lesson writes nothing, its carrier included`);
     } else assert.equal(sent(emitted)[0]?.type, expected.type, name);
   }
 });
@@ -234,7 +239,7 @@ test("a session record's id where a Lesson id belongs is refused with the differ
   assert.match(replaced.content[0].text, /^not remembered: R2 is this session's own record, not a Lesson: `supersedes` takes the L<n> a Lesson is listed under\.$/);
   const retired = await exec(tool, { kind: "obsolete", target: "X1", evidence: "C2" }, ctx);
   assert.match(retired.content[0].text, /^not remembered: X1 is this session's own record, not a Lesson: `target` takes the L<n> a Lesson is listed under\.$/);
-  assert.equal(emitted.length, 0);
+  assert.equal(sent(emitted).length, 0);
 });
 
 // Seen in use (2026-12-10): a gotcha whose fix put a python symlink into the developer's own bin directory passed every
@@ -250,7 +255,7 @@ test("a gotcha whose fix changes the machine outside the repository is refused, 
   const { tool, ctx, emitted, entries } = setup(ENABLED, branch);
   const result = await exec(tool, { kind: "dead-end", text: "make test needs a python on PATH", evidence: "C1", fix: "C2", lesson: true }, ctx);
   assert.equal(result.content[0].text, "not remembered: a gotcha's fix must work from inside the repository; C2 changes this machine (`ln -sf /usr/bin/python3 ~/.local/bin/python`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.");
-  assert.equal(emitted.length + entries.length, 0);
+  assert.equal(sent(emitted).length + entries.length, 0);
 });
 
 // Seen in use (2026-12-10): "L1's .orig copy no longer works…" -- read after L1 is retired, it points at nothing.
@@ -258,7 +263,7 @@ test("a gotcha that names another Lesson by id is refused, and the refusal offer
   const { tool, ctx, emitted } = setup();
   const result = await exec(tool, { kind: "dead-end", text: "L1's plain npm ci no longer works on this lock; use the legacy peer deps install", evidence: "C1", fix: "C2", lesson: true }, ctx);
   assert.equal(result.content[0].text, "not remembered: a Lesson stands on its own: say what it teaches without naming L1, which can be retired later. To replace L1, pass `supersedes: L1`.");
-  assert.equal(emitted.length, 0);
+  assert.equal(sent(emitted).length, 0);
 });
 
 // Seen in use (2026-12-10): a revised rule sent with supersedes but no lesson flag was kept for the session only, and the
@@ -274,13 +279,14 @@ test("supersedes on a kind that makes no Lesson says it was not sent, so the mod
   const { tool, ctx, emitted } = setup();
   const result = await exec(tool, { kind: "decision", text: "use the legacy peer deps install here", evidence: "C2", supersedes: "L4" }, ctx);
   assert.match(result.content[0].text, /^remembered D1 [^]*\nnot sent as a Lesson: only a correction or a dead end can be one\.$/);
-  assert.equal(emitted.length, 0);
+  assert.equal(sent(emitted).length, 0);
 });
 
 // Seen in use (2026-12-10): a session spent its Lessons on cleanup -- retiring a wrong one, recording its replacement --
 // and the cap then refused the rule that mattered. New Lessons and changes to existing ones count apart.
 test("lessons.perSession caps new Lessons and changes to Lessons separately, counted from the branch so a resumed session keeps its count", async () => {
   const fake = fakePi({ exec: gitOnMain });
+  keepsAll(fake.pi);
   registerRememberTool(fake.pi, { readConfig: () => '{"lessons":{"enabled":true,"perSession":2}}', now });
   const tool = fake.tools[0];
   const lessons = (...actions: string[]) => actions.map((action, index) => customEntry(`l${index}`, "compaction-state.lesson", { v: 1, action }));
@@ -288,7 +294,7 @@ test("lessons.perSession caps new Lessons and changes to Lessons separately, cou
   const newRule = { kind: "correction", quote: "never regenerate that lock with plain npm", lesson: true };
   const retire = { kind: "obsolete", target: "L3", evidence: "C2" };
   assert.equal((await exec(tool, newRule, after("record", "record"))).content[0].text, "not remembered: this session has written its 2 new Lessons; do not retry.");
-  assert.equal(fake.emitted.length + fake.entries.length, 0);
+  assert.equal(sent(fake.emitted).length + fake.entries.length, 0);
   assert.equal((await exec(tool, retire, after("record", "record"))).content[0].text, "Lesson sent: obsolete L3 (1 of 2 changes this session).");
   assert.equal((await exec(tool, { ...retire, target: "L4" }, after("obsolete", "supersede"))).content[0].text, "not remembered: this session has changed 2 Lessons; do not retry.");
   assert.match((await exec(tool, newRule, after("obsolete", "supersede"))).content[0].text, /\nLesson sent: rule \(1 of 2 new this session\)\.$/);
@@ -317,7 +323,7 @@ test("a Lesson outlives the session, so one whose text or evidence carries a cre
     assert.match(result.content[0].text, /^not remembered: .*credential/, params.kind);
     assert.doesNotMatch(result.content[0].text, new RegExp(token));
   }
-  assert.equal(fake.emitted.length + fake.entries.length, 0);
+  assert.equal(sent(fake.emitted).length + fake.entries.length, 0);
 });
 
 test("an item already in the session state can still be marked as a Lesson: the duplicate is named, the Lesson is sent", async () => {
@@ -326,7 +332,7 @@ test("an item already in the session state can still be marked as a Lesson: the 
   const { ctx: later } = fakeCtx({ branch: chain([...session(), customEntry("x1", "compaction-state.event", { source: "remember", span: 1, at: "2026-12-08T11:00:00.000Z", seq: 1, kind: "deadEnd.add", id: "X1", text: params.text, evidence: "C1" })]), cwd: "/work/example" });
   const result = await exec(tool, { ...params, fix: "C2", lesson: true }, later);
   assert.equal(result.content[0].text, "X1 is already in the state.\nLesson sent: gotcha (1 of 5 new this session).");
-  assert.equal(emitted.length, 1);
+  assert.equal(sent(emitted).length, 1);
 });
 
 test("outside a git repository, or before its first commit, the Lesson goes out without branch or commit", async () => {
@@ -343,7 +349,7 @@ test("lessons off: lesson fields are ignored, kind obsolete is unknown, a lift o
   assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text, /^remembered X1 [^\n]*$/);
   assert.match((await exec(tool, { kind: "obsolete", target: "L3", evidence: "C2" }, ctx)).content[0].text, /^not remembered: kind must be one of correction, lift, decision, dead-end, done-when\./);
   assert.match((await exec(tool, { kind: "lift", target: "L2", quote: "never regenerate that lock" }, ctx)).content[0].text, /^not remembered: /);
-  assert.deepEqual([emitted.length, entries.map((entry) => entry.customType)], [0, ["compaction-state.event"]]);
+  assert.deepEqual([sent(emitted).length, entries.map((entry) => entry.customType)], [0, ["compaction-state.event"]]);
 });
 
 test("lessons on: the model is shown the Lesson fields, the obsolete kind and the per-session cap", () => {
@@ -405,7 +411,7 @@ test("what the repository and the model supply is bounded: a branch name loses c
   const { tool, emitted } = setup();
   const { ctx } = fakeCtx({ branch: chain([...session(), userEntry("m9", long)]), cwd: "/work/example" });
   assert.match((await exec(tool, { kind: "lift", target: "L2", quote: long.trim() }, ctx)).content[0].text, /^not remembered: a Lesson is at most 2000 characters/);
-  assert.equal(emitted.length, 0);
+  assert.equal(sent(emitted).length, 0);
 });
 
 test("a skill's text is the skill author's, not the user's: a lift is judged on, and sends, only the words the user typed (security.md T2)", async () => {
@@ -444,7 +450,7 @@ test("a gotcha that installs a named tool, in its fix or in its text, is refused
     const { tool, ctx, emitted, entries } = setup(ENABLED, lintSession(fixCommand));
     const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
     assert.equal(result.content[0].text, `not remembered: installing a tool or package is setup, done once, not a Lesson (\`${install}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`, name);
-    assert.equal(emitted.length + entries.length, 0, name);
+    assert.equal(sent(emitted).length + entries.length, 0, name);
   }
 });
 
@@ -1800,4 +1806,88 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     "the tests stay on unittest only, like the rest of the repo … the inventory package stays stdlib only … the tests may use pytest",
     "the tests stay on unittest only, like the rest of the repo … the inventory package stays stdlib only"]);
   assert.doesNotMatch(r10 ?? "", /may use pytest/, "R10");
+});
+
+/** A listener that answers the kept question the way a store does that has nowhere to put Lessons for this folder. */
+const keepsNone = (pi: { events: { on: (channel: string, handler: (data: unknown) => unknown) => unknown } }, why: unknown = "this folder has no wiki project") =>
+  pi.events.on("longhaul:lesson-kept", (query) => { Object.assign(query as object, { kept: false, why }); });
+
+// Seen in design (2026-12-10): a session in a folder with no wiki project was told "Lesson sent", spent a slot of its
+// cap, and the listener dropped the Lesson; the model believed later sessions would see the rule.
+test("a Lesson the listener will not keep is not sent: the note stays for this session, and the model is told why (table)", async () => {
+  const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+    ["a gotcha", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, /^remembered X1 /],
+    ["a rule", { kind: "correction", quote: "never regenerate that lock with plain npm in this repo", lesson: true }, /^remembered R1 /],
+    ["a superseding rule", { kind: "correction", quote: "never regenerate that lock with plain npm in this repo", supersedes: "L2" }, /^remembered R1 /],
+  ];
+  for (const [name, params, remembered] of cases) {
+    const { tool, ctx, pi, emitted, entries } = setup();
+    keepsNone(pi);
+    const result = await exec(tool, params, ctx);
+    assert.match(result.content[0].text, remembered, name);
+    assert.match(result.content[0].text, /\nnot sent as a Lesson: this folder has no wiki project\. Kept for this session only\.$/, name);
+    assert.equal(sent(emitted).length, 0, name);
+    assert.deepEqual(entries.map((entry) => entry.customType), ["compaction-state.event"], `${name}: no Lesson entry, so no slot of the cap`);
+  }
+});
+
+test("obsolete or a lift of a Lesson where the listener keeps none is refused: there is no Lesson to change (table)", async () => {
+  for (const params of [{ kind: "obsolete", target: "L3", evidence: "C2", text: "plain npm ci works again" },
+    { kind: "lift", target: "L3", quote: "forget the lock rule, plain npm is fine for it now" }]) {
+    const { tool, ctx, pi, emitted, entries } = setup();
+    keepsNone(pi);
+    const result = await exec(tool, params, ctx);
+    assert.equal(result.content[0].text, "not remembered: this folder has no wiki project; no Lesson change is sent from here.", params.kind);
+    assert.equal(sent(emitted).length + entries.length, 0, params.kind);
+  }
+});
+
+test("a rule kept for this session gets no nudge to make it a Lesson when the listener keeps none", async () => {
+  const { tool, ctx, pi } = setup();
+  keepsNone(pi);
+  const result = await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo" }, ctx);
+  assert.match(result.content[0].text, /^remembered R1 /);
+  assert.doesNotMatch(result.content[0].text, /later sessions/);
+});
+
+test("when no listener answers, the Lesson still goes out, and the model is told nothing confirmed it is kept", async () => {
+  const fake = fakePi({ exec: gitOnMain });
+  registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
+  const tool = fake.tools.find((candidate) => candidate.name === "longhaul_remember")!;
+  const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, fakeCtx({ branch: session(), cwd: "/work/example" }).ctx);
+  assert.match(result.content[0].text, /Lesson sent: gotcha \(1 of 5 new this session\)\. Nothing on this host said it keeps Lessons, so later sessions may not see it\.$/);
+  assert.equal(sent(fake.emitted).length, 1);
+});
+
+test("the listener's reason reaches the model as one short line, and an empty or odd one gets a plain stand-in (table)", async () => {
+  for (const [why, shown] of [
+    ["no wiki\nproject‮ here", "no wiki project here"],
+    ["x".repeat(400), "x".repeat(160)],
+    ["no wiki\uFE0F project\u3164 here\uE000", "no wiki project here"],
+    ["", "the listener keeps no Lessons here"],
+    [42, "the listener keeps no Lessons here"],
+  ] as const) {
+    const { tool, ctx, pi } = setup();
+    keepsNone(pi, why);
+    const result = await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo", lesson: true }, ctx);
+    assert.ok(result.content[0].text.endsWith(`\nnot sent as a Lesson: ${shown}. Kept for this session only.`), JSON.stringify(why));
+  }
+});
+
+// Security review SEC-001 (2026-12-10): a refused note must not be reported as kept, and a decision keeps its own reason.
+test("where no Lesson is kept, a note the state refuses is never reported as kept, and a decision is told it is not a Lesson kind (table)", async () => {
+  const cases: Array<[string, Record<string, unknown>, RegExp, RegExp]> = [
+    ["a quote that is not the user's words", { kind: "correction", quote: "never regenerate the lock file with plain npm here", lesson: true },
+      /^not remembered: /, /\nnot sent as a Lesson: this folder has no wiki project\.$/],
+    ["a decision", { kind: "decision", text: "use the legacy peer deps flag for every install here", evidence: "C2", lesson: true },
+      /^remembered D1 /, /\nnot sent as a Lesson: only a correction or a dead end can be one\.$/],
+  ];
+  for (const [name, params, first, last] of cases) {
+    const { tool, ctx, pi } = setup();
+    keepsNone(pi);
+    const text = (await exec(tool, params, ctx)).content[0].text;
+    assert.match(text, first, name);
+    assert.match(text, last, name);
+    assert.doesNotMatch(text, /Kept for this session only/, name);
+  }
 });

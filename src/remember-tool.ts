@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
+import { askKept, asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -103,7 +103,11 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
     async execute(_toolCallId, raw, signal, _onUpdate, ctx: ExtensionContext) {
       const params = { ...raw, evidence: refOf(raw.evidence), ...((raw as LessonRequest).fix === undefined ? {} : { fix: refOf((raw as LessonRequest).fix) }) };
       const config = resolveStateConfig(deps.readConfig);
-      if (config.lessons.enabled && asksForLesson(params as LessonRequest)) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal);
+      const lessonCall = config.lessons.enabled && asksForLesson(params as LessonRequest);
+      // Asked only where the answer changes the reply: a Lesson call, a marked item, or a rule the nudge would mark.
+      const kept = config.lessons.enabled && (lessonCall || marksLesson(params as LessonRequest) || params.kind === "correction") ? askKept((channel, data) => pi.events.emit(channel, data), ctx.cwd) : undefined;
+      if (lessonCall && kept?.kept !== false) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal, kept === undefined);
+      if (lessonCall && kept?.kept === false && (params.kind === "obsolete" || params.kind === "lift")) return refused(`${kept.why}; no Lesson change is sent from here.`, "lesson-not-kept");
       const mapped = proposalOf(params as RememberParams);
       if ("error" in mapped) return { content: [{ type: "text", text: `not remembered: ${mapped.error}` }], details: { ok: false, remaining: undefined, rejection: { code: "schema", detail: mapped.error } } };
       const branch = ctx.sessionManager.getBranch();
@@ -115,9 +119,11 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
         now: () => deps.now().toISOString(), appendEntry: (customType: string, data: PersistedEvent) => pi.appendEntry(customType, data),
       });
       // A Lesson asked for on a kind that makes none (a decision, chiefly): say so, or the model thinks it sent one.
-      const declined = config.lessons.enabled && marksLesson(params as LessonRequest) ? "\nnot sent as a Lesson: only a correction or a dead end can be one." : "";
+      // A Lesson kind the listener will not keep says why, and "kept" only when the state took it (SEC-001).
+      const notKept = kept?.kept === false && asksForLesson({ ...(params as LessonRequest), lesson: true }) ? `\nnot sent as a Lesson: ${kept.why}.${outcome.ok ? " Kept for this session only." : ""}` : undefined;
+      const declined = !config.lessons.enabled || !marksLesson(params as LessonRequest) ? "" : notKept ?? "\nnot sent as a Lesson: only a correction or a dead end can be one.";
       // Seen in use (2026-12-10): a session kept the user's standing rules for itself only; the next one never saw them.
-      const sessionOnly = config.lessons.enabled && outcome.ok && params.kind === "correction" && !marksLesson(params as LessonRequest) ? "\nKept for this session only. If this rule binds later sessions on this project too, send it again with `lesson: true`." : "";
+      const sessionOnly = config.lessons.enabled && kept?.kept !== false && outcome.ok && params.kind === "correction" && !marksLesson(params as LessonRequest) ? "\nKept for this session only. If this rule binds later sessions on this project too, send it again with `lesson: true`." : "";
       const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}${sessionOnly}`;
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
@@ -151,7 +157,7 @@ function commitCarrier(pi: ExtensionAPI, deps: RememberDeps, params: RememberPar
 
 const dropUndefined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as T;
 
-async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal?: AbortSignal): Promise<ToolAnswer> {
+async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal: AbortSignal | undefined, unconfirmed: boolean): Promise<ToolAnswer> {
   const branch = ctx.sessionManager.getBranch();
   const write = lessonWriteOf(params);
   const cap = config.lessons.perSession;
@@ -186,7 +192,7 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   pi.appendEntry(LESSON_ENTRY_TYPE, event);
   pi.events.emit(LESSON_CHANNEL, event);
   const what = event.action === "obsolete" ? `obsolete ${event.target}` : `${event.type}${event.supersedes ? ` superseding ${event.supersedes}` : ""}`;
-  const text = `${carrier.text ? `${carrier.text}\n` : ""}Lesson sent: ${what} (${written + 1} of ${cap} ${write === "new" ? "new" : "changes"} this session).`;
+  const text = `${carrier.text ? `${carrier.text}\n` : ""}Lesson sent: ${what} (${written + 1} of ${cap} ${write === "new" ? "new" : "changes"} this session).${unconfirmed ? " Nothing on this host said it keeps Lessons, so later sessions may not see it." : ""}`;
   return { content: [{ type: "text", text }], details: { ok: true, remaining: carrier.outcome?.remaining, lesson: event } };
 }
 

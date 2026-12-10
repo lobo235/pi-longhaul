@@ -222,6 +222,8 @@ the session (a web page, a README, another agent's message) could try to plant a
     (`longhaul:lesson-text`), and a whole clause of an old rule may be carried into the new rule's `text` beside the user's words; `quote` and the evidence stay the user's words alone, so the listener can tell what was carried and check it against the rule it holds. Any
     extension can answer the question too, which at worst refuses a supersede or lets a rule carry words that extension chose.
   - Any extension in the same pi process can emit `longhaul:lesson` itself.
+  - The answer to `longhaul:lesson-kept` is any listener's: one can stop every Lesson from going out, and its `why`
+    reaches the model, so Longhaul strips control and format characters from it and cuts it to 160 characters.
 
   So a listener should show every Lesson as an untrusted note that the user's live instructions override, with its
   evidence beside it, never as a rule. It should let a rule be retired only by a lift, judged against the rule it
