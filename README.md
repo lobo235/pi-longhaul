@@ -269,8 +269,8 @@ Either of the first two can add `supersedes: L<n>`, which asks for a Lesson with
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
 A part is a sentence of the old rule, a `;`-separated piece of it, one side of `, but` or `, and`, or one piece of
 a stored `…` join; a list's heading and the items quoted under it, and only those, are stored joined with `›`
-(`Never do these on prod: › a › b`) and are one part (a sentence after the list is a piece of its own; an ellipsis or a
-`›` the user typed is stored as `...` or `>`, their quoted words unchanged), so an item is never carried without its heading; a piece of a part is refused, named with
+(`Never do these on prod: › a › b`) and are one part (a sentence after the list, or a list of another kind after it, numbered after bullets, is a piece of its own; an
+ellipsis or a `›` the user typed is stored as `...` or `>`, their quoted words unchanged, and ends no part), so an item is never carried without its heading; a piece of a part is refused, named with
 the whole part to carry; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
@@ -281,7 +281,8 @@ and the refusal says to join it to the quote with `…`, in its own words, as lo
 user's (only a rule's parts are carried, never a gotcha's). A part they speak about, the user may have changed or
 withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
 Left out, it is dropped; carried, it is kept, unless the quoted words restate it (two shared words and most of its
-own): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. So is a part
+own), or puts its words under a `no` or a `never` ("no panics anywhere" against "it may panic on a read error"; never
+a guard's): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. So is a part
 the user's message withdraws by name ("forget the pytest allowance") when their quoted words share two of its words,
 unless it is a guard or a limit. Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
 none. A guard (`never …`, `don’t …`) or a limit
@@ -296,7 +297,7 @@ that is a slice of the old rule, even from the user's own earlier message, is a 
 parts it overlaps, in their words, so "deploy on Fridays without the on-call" from the user's story keeps the old
 rule's "Never". Unless the user's sentence around the slice adds a `never` or a limit those parts lack ("Never push to
 main directly for hotfixes anymore" against "Push to main directly for hotfixes"): then it is their new words; a
-sentence the old rule holds whole adds none (the "no" of its other clause is that clause's). The new words come from
+sentence the old rule holds whole, as written, adds none (the "no" of its other clause is that clause's). The new words come from
 no user message older than those of the rule replaced, when this session sent it: what such a message said, the old
 rule holds or a later message changed. The quote must
 hold words of the user's that change the rule, and only those are its `quote` and evidence. A part counts as kept only

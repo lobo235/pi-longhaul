@@ -1304,6 +1304,41 @@ test("a guard left out after the withdrawal question stays out", async () => {
   assert.equal((await call({ kind: "correction", quote: `${forget} … ${review}`, supersedes: "L7", lesson: true })).lesson?.text, `${forget.replace(/\.$/, "")} … ${review}`);
 });
 
+// Security re-review of dd287cd: a stored "..." for the user's ellipsis ended a part, so a lead could be left out
+// and its list carried alone (SEC-043); a sentence was "held whole" by the old rule across a ";" (SEC-044).
+test("an ellipsis the user typed ends no part, and a sentence is held whole only as written", async () => {
+  const now = "Restart nginx on prod only at night from now on.";
+  for (const [name, stored] of [["B3", "Please, none of these on prod... Migrations by hand, nginx restarts, cache flushes"], ["B1", "Please, none of these on prod … Migrations by hand, nginx restarts, cache flushes"]] as const) {
+    const message = stored.replace("...", "…");
+    const entries = [userEntry("m1", `${message}.`), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")];
+    const call = stepper(entries, { L7: { text: stored.replace(" … ", "... "), type: "rule" } });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const text = (await call({ kind: "correction", quote: `${now.replace(/\.$/, "")} … Migrations by hand, nginx restarts, cache flushes`, supersedes: "L7", lesson: true })).lesson?.text;
+      if (text) assert.match(text, /none of these on prod/, `${name}: ${text}`);
+    }
+  }
+  for (const [name, quote] of [["A1", "deploy on Fridays at noon … Tag every release too … Hotfixes only"], ["A2", "Only deploy on Fridays at noon … Tag every release too … Hotfixes only"]] as const) {
+    const call = stepper([userEntry("m1", "Only deploy on Fridays at noon. Tag every release too."), assistantEntry("a1", "ok")], { L7: { text: "Hotfixes only; deploy on Fridays at noon", type: "rule" } });
+    let text: string | undefined;
+    for (let attempt = 0; attempt < 3 && !text; attempt++) text = (await call({ kind: "correction", quote, supersedes: "L7", lesson: true })).lesson?.text;
+    assert.match(text ?? "", /Only deploy on Fridays at noon/, `${name}: ${text}`);
+  }
+});
+
+// Round 15, linkcheck: "cmd/linkcheck is a dev tool: it may panic on a read error" was kept, asked once and sent again,
+// beside the user's "no panics anywhere in this repo, cmd/ included". A part the user's words negate is theirs.
+test("a permission the user's new words negate is theirs to decide", async () => {
+  const update = "Update to the panic rule: no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1.";
+  const old = "cmd/linkcheck is a dev tool: it may panic on a read error";
+  const call = stepper([userEntry("m1", update), assistantEntry("a1", "ok")], { L3: { text: old, type: "rule" } });
+  const carried = { kind: "correction", quote: `${old} … Update to the panic rule: no panics anywhere in this repo, cmd/ included`, supersedes: "L3", lesson: true };
+  for (const attempt of [1, 2, 3]) assert.match((await call(carried)).text, /Your quote carries "cmd\/linkcheck is a dev tool: it may panic on a read error".*theirs decide it/, `attempt ${attempt}`);
+  // A guard is never decided so: "never run migrations by hand on prod" beside "Run migrations by hand on staging".
+  const guard = stepper([userEntry("m1", "Run migrations by hand on staging from now on."), assistantEntry("a1", "ok")], { L4: { text: "Never run migrations by hand on prod", type: "rule" } });
+  const both = { kind: "correction", quote: "Run migrations by hand on staging from now on … Never run migrations by hand on prod", supersedes: "L4", lesson: true };
+  assert.match((await guard(both)).lesson?.text ?? (await guard(both)).lesson?.text ?? "", /Never run migrations by hand on prod$/);
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {
@@ -1448,6 +1483,11 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["R15 a one-off after the rule", "Change to the dependency rule I gave earlier: the inventory package stays stdlib only, but the tests may use pytest. Also, for this change only, skip the README. Now add a flag.", "the inventory package stays stdlib only, but the tests may use pytest", /may use pytest$/],
     ["R15b a one-off scoped first", "Every service gets a healthcheck. For this change only, skip it.", "Every service gets a healthcheck", /^Every service gets a healthcheck$/],
     ["R15c this time", "Deploy through the pipeline. Not this time.", "Deploy through the pipeline", /^Deploy through the pipeline$/],
+    // Security re-review of dd287cd (SEC-042): a list of another kind after a never-list is a list of its own.
+    ["C3b a numbered list after a never-list", "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours\n\n1. Open a ticket first\n2. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
+    ["C3 an item of each list", "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours\n\n1. Open a ticket first\n2. Page the on-call engineer", "run migrations by hand … Page the on-call engineer", /^Never do these on prod: › run migrations by hand … Page the on-call engineer$/],
+    ["C4 another bullet", "Never do these on prod:\n- run migrations by hand\n* page the on-call engineer", "page the on-call engineer", /^page the on-call engineer$/],
+    ["C5 an ordered item right under the bullets", "Never do these on prod:\n- run migrations by hand\n1. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
     ["F2 Please don't.", "Run the migrations by hand on prod? Please don't.", "Run the migrations by hand on prod", /Please don't$/],
     ["F3 On Fridays, never.", "Deploy straight to production. On Fridays, never.", "Deploy straight to production", /On Fridays, never$/],

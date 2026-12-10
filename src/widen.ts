@@ -148,8 +148,10 @@ export function headingsAbove(message: string, start: number, limits: (lead: str
   const itemLine = message.slice(itemStart, lineEnd < 0 ? message.length : lineEnd);
   if (!LIST_ITEM.test(itemLine)) return proseHeading(message, itemStart, limits);
   const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
+  // A list of another kind (numbered after bullets, "*" after "-") is a list of its own, as in CommonMark (SEC-042).
+  const kindOf = (line: string) => LIST_ITEM.exec(line)![0].trim().replace(/\d+/g, "#").replace(/[A-Za-z]+/g, "a");
   const headings: Span[] = [];
-  let indent = indentOf(itemLine), paragraphs = 0;
+  let indent = indentOf(itemLine), kind = kindOf(itemLine), paragraphs = 0;
   for (let at = itemStart; at > 0; ) {
     if (itemStart - at > HEADING_REACH) return undefined;
     const lineStart = startOf(at - 1);
@@ -158,7 +160,8 @@ export function headingsAbove(message: string, start: number, limits: (lead: str
     if (!text.trim()) continue;
     if (LIST_ITEM.test(text)) {
       if (paragraphs) break; // another list above the heading paragraphs
-      if (indentOf(text) < indent) { headings.unshift(marked(lineStart + LIST_ITEM.exec(text)![0].length, lineStart + text.length, message)); indent = indentOf(text); }
+      if (indentOf(text) < indent) { headings.unshift(marked(lineStart + LIST_ITEM.exec(text)![0].length, lineStart + text.length, message)); indent = indentOf(text); kind = kindOf(text); }
+      else if (indentOf(text) === indent && kindOf(text) !== kind) break; // the list above is another list
       continue;
     }
     // A run of text lines: the wrap of the item right above it, or a paragraph above the list.

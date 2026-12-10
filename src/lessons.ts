@@ -123,7 +123,7 @@ const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}
 function partsOf(rule: string): string[] {
   // A list heading and its items, stored joined with ›, are one part, their sentences included (SEC-033).
   const shielded = rule.replace(/"[^"]*"|“[^”]*”|`[^`]*`|(?:^|(?<=\s…\s))(?:(?!\s…\s)[^])*?\s›\s(?:(?!\s…\s)[^])*/g, (span) => span.replace(/[;.!?,]/g, (char) => SHIELD[char]));
-  const pieces = shielded.split(/(\s*;\s*|\s+…\s+|(?<=[.!?])\s+(?=[A-Z"“`])|\s*,\s*(?=(?:but|and)\s))/);
+  const pieces = shielded.split(/(\s*;\s*|\s+…\s+|(?<=[.!?])(?<!\.\.\.)\s+(?=[A-Z"“`])|\s*,\s*(?=(?:but|and)\s))/);
   const merged: string[] = [];
   for (let at = 0; at < pieces.length; at += 2) {
     const piece = pieces[at].trim().replace(/^(?:but|and)\s+/i, "");
@@ -142,6 +142,8 @@ const NEGATION = /\b(?:never|not|no|nor|neither|none|nothing|nobody|without|cann
 /** Text as its words alone, so "main" is never found inside "maintenance" (security re-review SEC-015). */
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 const within = (outer: string, inner: string) => wordsOf(outer).includes(wordsOf(inner));
+/** Text as stored: case, spacing, the user's ellipses and a closing period aside. */
+const asWritten = (text: string) => text.toLowerCase().replace(/’/g, "'").replace(/\s*(?:…|\.{3})\s*/g, "... ").replace(/\s+/g, " ").trim().replace(/(?<!\.)[.;]$/, "");
 /**
  * The user's pieces of a rule's quote, widened to what governs them (src/widen.ts): each piece becomes its whole
  * sentence, with the sentences right after it that govern it and the headings of the list it is an item of, so a
@@ -166,11 +168,12 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     const sentence = sentenceAround(message, found.index, found.index + found[0].length, GOVERNING);
     // A slice of the old rule is carried as its whole parts, unless the user's sentence around it adds a "never" or a
     // limit those parts lack: then it is their new words (security re-review SEC-023: "Never push … anymore").
-    const around = oldRule && within(oldRule, part.text) ? partsAround(part.text, oldRule) : [];
+    // Held by the old rule as written, its punctuation included: "Only deploy …" is not "Hotfixes only; deploy …" (SEC-044).
+    const around = oldRule && asWritten(oldRule).includes(asWritten(part.text)) ? partsAround(part.text, oldRule) : [];
     const said = sentence && message.slice(sentence.start, sentence.end);
     // A sentence the old rule already holds whole adds nothing: its limits are its other parts' (round 14: the "no" of
     // "with no jargon" made "every page ends with …", the other clause, the user's new words).
-    const own = said && oldRule && within(oldRule, said) ? partsAround(said, oldRule) : around;
+    const own = said && oldRule && asWritten(oldRule).includes(asWritten(said)) ? partsAround(said, oldRule) : around;
     if (around.length && said && !addsLimit(said, own.join(" "))) { around.forEach((text) => add({ text })); continue; }
     const headings = sentence && headingsAbove(message, sentence.start, GOVERNING.limits);
     if (!sentence || !headings) return `the user's sentence around "${part.text.slice(0, 160)}" ${sentence ? "is too far below its list's heading" : "is longer than a Lesson"}: quote words from a shorter one.`;
@@ -415,6 +418,14 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
 // restate ("Last reviewed: YYYY-MM" beside "Reviewed: YYYY-MM-DD") are the user's to decide.
 /** A guard or a limit: what it forbids or bounds leaves only by the two-way question, never on shared words. */
 const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part) || CONDITION.test(unjoined(part));
+/**
+ * A part that is no guard, whose words the user's quoted words put under a "no" or a "never" ("no panics anywhere"
+ * against "it may panic on a read error", round 15): kept, the rule would say both. A guard is never decided so.
+ */
+function negates(part: string, saidText: string): boolean {
+  if (limiting(part)) return false;
+  return sharedWords(part, meaningWords(saidText)).some((word) => new RegExp(String.raw`\b(?:no|never|not|nor|without|don't|do not|must not)\s+(?:[\w'-]+\s+){0,2}` + word.split("-")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(saidText));
+}
 function restates(part: string, said: ReadonlySet<string>): boolean {
   return !limiting(part) && mostlySaid(part, said); // a guard or a limit: the question decides (SEC-010)
 }
@@ -500,7 +511,8 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
  * is dropped; carried, it is kept.
  */
 function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, withdrawal: ReadonlyMap<string, string>, pieces: string[], checks: RuleChecks): Resolved<LessonBody> | undefined {
-  const said = meaningWords(fresh.flatMap((part) => part.words ?? [part.text]).join(" "));
+  const saidText = fresh.flatMap((part) => part.words ?? [part.text]).join(" … ");
+  const said = meaningWords(saidText);
   // Withdrawn without a question: a part the user's message withdraws by name and their quoted words name too (two
   // shared words). Never a guard or a limit: a message that withdraws something else names one on a shared word, so
   // the two-way question decides it (SEC-031).
@@ -510,7 +522,7 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
   const carriedParts = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)));
   // The user's quoted words restate it, or name what a guard forbids: theirs decide it, and naming it earns no keep
   // (round 11: "no jargon" was kept beside "jargon is fine"). Otherwise a question, answered by sending it again.
-  const decided = carriedParts.filter((part) => withdrawn.includes(part) || restates(part, said));
+  const decided = carriedParts.filter((part) => withdrawn.includes(part) || restates(part, said) || negates(part, saidText));
   // A guard carried back against the user's own withdrawal of it is asked about with their words (round 14: "no jargon"
   // carried beside "Forget the no-jargon rule"); asked once in the other direction is no answer to this one.
   // Only a guard the quoted words mostly restate: one sharing a word with a message that withdraws something else is
