@@ -627,6 +627,7 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
     ["a pipe into tail", "Piping make test into tail/grep masks its exit code, so a failing run still chains into git commit; check it unpiped.", SLIP],
     ["tail's status", "make lint looks green through `| tail` because the pipeline exits with tail's status; run it unpiped.", SLIP],
     ["backticks", "git commit -m with a message containing ``` backticks inside double quotes: bash command-substitutes between them; use single quotes.", SLIP],
+    ["substitutes the backticks", 'git commit -m "..." in double quotes: the shell command-substitutes the backticks; single-quote the message.', SLIP],
     ["is now green", "Plain `mypy` passes vacuously on untyped functions; inventory/ is now fully annotated and green under `mypy --strict`.", PROGRESS],
     ["drifted once", "make check does not verify page endings; every page must end with the Reviewed line, which drifted once and needed manual normalization.", PROGRESS],
     ["a project fact", "make lint fails because the Makefile calls staticcheck bare; `go run` it at the pinned version.", undefined],

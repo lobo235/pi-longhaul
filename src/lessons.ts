@@ -162,7 +162,7 @@ const commandsIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match
 
 // Narrow on purpose, each a shape seen more than once (2026-12-10); a small local model tried in their place rejected a
 // fifth of the good gotchas (judge-eval RESULTS.md).
-const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|\b(?:tail|head)'s (?:exit )?status\b|\bbackticks?\b[^.;]{0,80}\b(?:double quotes|command[- ]substitut)/i;
+const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|\b(?:tail|head)'s (?:exit )?status\b|\bbackticks?\b[^.;]{0,80}\b(?:double quotes|command[- ]substitut)|\bcommand[- ]substitut\w*[^.;]{0,40}\bbackticks?\b/i;
 const PROGRESS = /\b(?:is|are) now (?:fully |all )?(?:annotated|green|passing|complete|done|fixed|clean)\b|\b(?:green|passing|clean) again\b|\bdrifted\b|\bneeded manual\b|\bI (?:fixed|kept|forgot|had to)\b/i;
 
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
