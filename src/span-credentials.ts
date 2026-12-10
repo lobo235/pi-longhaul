@@ -24,7 +24,7 @@
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
-import { credentialCore, isNumberish, isNumericPasswordKey, isRandomLooking, isValueLike, namedCredentialValues, WORD } from "./credential-scrub.ts";
+import { credentialCore, isNumberish, isNumericPasswordKey, isPathShaped, isRandomLooking, isValueLike, namedCredentialValues, WORD } from "./credential-scrub.ts";
 import { CREDENTIAL_NAME, keyedLine, secretStoreOutputs, splitCredentialLines } from "./learned-secrets.ts";
 import type { Rec } from "./message-text.ts";
 import { everyTextIn } from "./narrative/named-values.ts";
@@ -106,7 +106,8 @@ const isProseValue = (value: string) => isValueLike(value) || (value.length >= 1
 function coresOf(text: string): string[] {
   const cores: string[] = [];
   for (const [word] of text.matchAll(WORD)) {
-    if (REFERENCE.test(word)) continue;
+    // A path is tested whole: trimmed, `/home/...` loses the slash that marks it (credentialCore).
+    if (REFERENCE.test(word) || isPathShaped(word)) continue;
     const core = credentialCore(word);
     if (core.end > core.start) cores.push(word.slice(core.start, core.end));
   }
@@ -130,7 +131,7 @@ function randomWordsOf(text: string): string[] {
     const core = credentialCore(match[0]);
     const bare = match[0].slice(core.start, core.end);
     const idLabelled = ID_LABEL.test(label) && !CREDENTIAL_NAME.test(`${previous} ${label}`);
-    if (!REFERENCE.test(match[0]) && isRandomLooking(bare) && !idLabelled) values.push(bare);
+    if (!REFERENCE.test(match[0]) && !isPathShaped(match[0]) && isRandomLooking(bare) && !idLabelled) values.push(bare);
     previous = label;
     label = bare;
     end = match.index + match[0].length;

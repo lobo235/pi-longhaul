@@ -493,7 +493,7 @@ test("a gotcha citing a command that exited 0 or an id the session never issued 
   ]);
   const cases: Array<[string, string, string]> = [
     ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run."],
-    ["an id never issued", "E3", "not remembered: E3 is not in this session's record; a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
+    ["an id never issued", "E3", "not remembered: E3 is not in this session's record (`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite); a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
   ];
   for (const [name, evidence, expected] of cases) {
     const { tool, ctx } = setup(ENABLED, piped);
@@ -1983,5 +1983,38 @@ test("a tool call that worked, cited as a gotcha's failure, is refused without a
   const text = (await exec(tool, { kind: "dead-end", text: "the flaky test passes only with retries; run npm test with --retries 0 to see it", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text;
   assert.match(text, /^not remembered: /, text);
   assert.doesNotMatch(text, /pipe/, text);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a refused gotcha says why each id fails and names the ids it can cite now, so the model need not guess (live, 2026-12-10: eight tries)", async () => {
+  const { tool, ctx, emitted } = setup();
+  const text = "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps";
+  const say = async (evidence: string, fix: string) => (await exec(tool, { kind: "dead-end", text, evidence, fix, lesson: true }, ctx)).content[0].text;
+  const unknown = await say("E99", "C2");
+  assert.match(unknown, /^not remembered: E99 is not in this session's record \(`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite\)/, unknown);
+  assert.match(unknown, /Citable now as the failure: C1 \(exit 1\) `npm ci`, E1 `[^`]*EUSAGE/, unknown);
+  const worked = await say("last command", "C2");
+  assert.match(worked, /^not remembered: C2 \(`npm ci --legacy-peer-deps`\) exited 0, so it shows no failure/, worked);
+  const prose = await say("C1", "npm ci with the flag");
+  assert.match(prose, /^not remembered: `npm ci with the flag` is not a run's id; a gotcha Lesson needs `fix`/, prose);
+  assert.match(prose, /Citable now as the fix: C2 \(exit 0\) `npm ci --legacy-peer-deps`/, prose);
+  assert.match(await say("C1", "C1"), /^not remembered: C1 exited 1, so it is no fix; a gotcha Lesson needs `fix`/);
+  assert.match(await say("C1", "C7"), /^not remembered: C7 is not in this session's record \(`longhaul_recall`/);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a credential refusal names the part that carries it, so the model cites another run instead of retrying the same one", async () => {
+  const token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+  const branch = chain([
+    userEntry("m1", "Fix the push"),
+    assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: "git push origin HEAD" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "fatal: Authentication failed for push\n\nCommand exited with code 128", true),
+    assistantEntry("a2", "again", [{ name: "bash", arguments: { command: `git push https://x:${token}@example.com/r.git HEAD` } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "done", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = (await exec(tool, { kind: "dead-end", text: "a git push fails authentication here until the URL carries the push credential", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: C2 \(the fix\) carries a credential/, result);
+  assert.doesNotMatch(result, new RegExp(token));
   assert.deepEqual(sent(emitted), []);
 });

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+
 import { EVENT_ENTRY_TYPE } from "./store/events.ts";
 import { assistantEntry, chain, compactionEntry, customEntry, toolResultEntry, userEntry } from "./test-support.ts";
 import { buildToolContext, liveLedger, messagesSinceLastCompaction } from "./tool-context.ts";
@@ -24,4 +26,23 @@ test("buildToolContext: the fold over the branch, the index over user messages, 
   assert.deepEqual(liveLedger(branch), context.ledger, "the ledger alone is the same ledger the full context carries");
   assert.equal(messagesSinceLastCompaction(branch).length, 3, "m2, a2, t2 — the custom entry is not a message");
   assert.equal(messagesSinceLastCompaction(branch.slice(0, 3)).length, 3);
+});
+
+test("liveLedger: runs in the kept window, which no compaction has recorded yet, are in the live ledger, numbered as the next compaction will number them (a live session, 2026-12-10)", () => {
+  const details = { compactor: "state", state: {}, caps: {}, ledger: { commands: [{ id: "C1", command: "npm test", lastExitCode: 0, runs: 1, failedThenSucceeded: false, lastSeenPass: 1 }], errors: [] }, narrative: {}, readFiles: [], modifiedFiles: [] };
+  const branch = chain([
+    userEntry("m1", "fix the crontab"),
+    assistantEntry("a1", "edit it", [{ name: "bash", arguments: { command: "crontab -l | sed -i 's/a/b/'" } }]),
+    toolResultEntry("t1", "a1-t0", "bash", "sed: no input files\n\nCommand exited with code 4", true),
+    // pi keeps a1 and t1 verbatim: the compaction entry is written after them and names a1 as its first kept entry.
+    { ...compactionEntry("c1", details), firstKeptEntryId: "a1" } as SessionEntry,
+    assistantEntry("a2", "install it", [{ name: "bash", arguments: { command: "bash ops/crontab/install.sh" } }]),
+    toolResultEntry("t2", "a2-t0", "bash", "installed"),
+  ]);
+  const ledger = liveLedger(branch);
+  assert.deepEqual(ledger.commands.map((record) => [record.id, record.command, record.lastExitCode]), [
+    ["C1", "npm test", 0], ["C2", "crontab -l | sed -i 's/a/b/'", 4], ["C3", "bash ops/crontab/install.sh", 0],
+  ]);
+  assert.equal(ledger.errors.length, 1, "the kept run's error is citable too");
+  assert.deepEqual(buildToolContext(branch).ledger, ledger);
 });

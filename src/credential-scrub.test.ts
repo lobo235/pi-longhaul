@@ -320,3 +320,26 @@ test("span credential: a key about passwords, not holding one, gives no value (N
 test("span credential: a short part after the credential's name still names one", () => {
   assert.equal(scrubCredentials("joined with Summerwind77", taintOf([output("t1", "WIFI_PASSPHRASE_2400_BAUD=Summerwind77")])).text, "joined with <redacted>");
 });
+
+test("a file path is no credential, near a credential word or as a credential key's value, though base64 allows its slashes (live, 2026-12-10)", () => {
+  const project = "/home/user4242/dev/AcmeShop";
+  for (const text of [
+    `grep -rniE "deploy token|DEPLOY_TOKEN" ${project} --include="*.sh" 2>/dev/null | head -5`,
+    `grep -rn "SERVICE_KEY" ${project} -l`,
+    `PWD=${project}`,
+    `token file: ~/.config/Acme42/app-token, and ./build/Out42/AppTokenFile, and ../Vendor99/TokenStoreDir`,
+  ]) {
+    assert.equal(scrubCredentials(text).redacted, 0, text);
+    assert.deepEqual([...taintOf([call("t1", text), output("t1", text)])], [], text);
+  }
+  // The learned value was the path without its slash, so every later command in the project was refused as a Lesson fix.
+  assert.equal(scrubCredentials(`cd ${project} && make test`, taintOf([output("t1", `PWD=${project}`)])).redacted, 0);
+});
+
+test("a random word a credential names is still one when base64 starts it with a slash or a slash runs through it", () => {
+  // Split so a secret scanner reading this file sees no key.
+  for (const secret of ["/K7MDENGbPx" + "RfiCYEXAMPLEKEY12", "wJalrXUtnF" + "EMI/K7MDENG/bPxRfiCYEX4MPLEKEY"]) {
+    assert.equal(scrubCredentials(`AWS_SECRET_ACCESS_KEY ${secret}`).redacted, 1, secret);
+    assert.ok(taintOf([output("t1", `secret: ${secret}`)]).size > 0, secret);
+  }
+});

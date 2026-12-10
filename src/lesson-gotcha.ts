@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
+import { containsSecret, REDACTED_COMMAND } from "./ledger/handoff-commands.ts";
 import type { LessonEvidence } from "./lessons.ts";
 import { stringsIn } from "./learned.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
@@ -134,12 +135,43 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   return undefined;
 }
 
+const NOT_IN_RECORD = "is not in this session's record (`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite).";
+const head = (text: string) => { const line = text.replace(/\s+/g, " ").replace(/`/g, "'").trim(); return line.length > 60 ? `${line.slice(0, 59)}…` : line; };
+
+/**
+ * The ids a gotcha can cite now, newest first, as a sentence to append to a refusal: the model sees no id for the runs
+ * of the span it is in, and guessed eight times in a live session (2026-12-10). Redacted runs are left out: they are
+ * never sent.
+ */
+export function citable(context: ToolContext, want: "failure" | "fix", carries: (text: string) => boolean = containsSecret): string {
+  const usable = (record: CommandRecord) => record.command !== REDACTED_COMMAND && !carries(record.command) && exited(record, want === "fix");
+  const runs = context.ledger.commands.filter(usable).sort((a, b) => (b.lastRanAt ?? "").localeCompare(a.lastRanAt ?? "")).slice(0, 3)
+    .map((record) => `${record.id} (exit ${record.lastExitCode}) \`${head(record.command)}\``);
+  const errors = want === "fix" ? [] : [...context.ledger.errors].filter((record) => !carries(record.signature))
+    .sort((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1))).slice(0, 2).map((record) => `${record.id} \`${head(record.signature)}\``);
+  const all = [...runs, ...errors];
+  return all.length ? ` Citable now as the ${want}: ${all.join(", ")}.` : "";
+}
+
+/** Why `named` is no fix a gotcha can cite, as the start of a refusal; empty when nothing was named. */
+export function notAFix(named: string, context: ToolContext): string {
+  if (!named) return "";
+  const id = namedId(named, context.ledger);
+  if (!/^[CEuq]\d+$/.test(id)) return `\`${head(named)}\` is not a run's id; `;
+  const record = context.ledger.commands.find((candidate) => candidate.id === id);
+  if (!/^C\d+$/.test(id)) return `${id} is not a run; `;
+  if (!record) return `${id} ${NOT_IN_RECORD.replace(/\.$/, "")}; `;
+  return typeof record.lastExitCode === "number" ? `${id} exited ${record.lastExitCode}, so it is no fix; ` : `${id} has no exit code yet; `;
+}
+
 /** Why `named` is not a failure a gotcha can cite, when the record can say: chiefly a pipe that exited 0 (2026-12-10). */
 export function notAFailure(named: string, context: ToolContext): string | undefined {
   const id = namedId(named, context.ledger);
   if (!/^[CE]\d+$/.test(id)) return undefined;
   const record = context.ledger.commands.find((candidate) => candidate.id === id);
-  if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} is not in this session's record.`;
+  if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} ${NOT_IN_RECORD}`;
   if (record?.lastExitCode !== 0) return undefined;
-  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${id} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${id} exited 0, so it shows no failure.`;
+  // An alias or a command's text names the run it resolved to, so the model sees which run it cited.
+  const cited = named === id ? id : `${id} (\`${head(record.command)}\`)`;
+  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${cited} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${cited} exited 0, so it shows no failure.`;
 }

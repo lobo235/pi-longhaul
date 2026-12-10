@@ -8,7 +8,7 @@
  */
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
-import { cut, evidenceOf, gotchaProblem, notAFailure, repoRelative } from "./lesson-gotcha.ts";
+import { citable, cut, evidenceOf, gotchaProblem, notAFailure, notAFix, repoRelative } from "./lesson-gotcha.ts";
 import { addsLimit, meaningWords, partsOf, quotedParts, sliceOf, userWords, widened } from "./lesson-quote.ts";
 import { limiting, supersedeRefusal } from "./lesson-supersede.ts";
 import { liftNamesRule, withdrawsSomething } from "./store/lift-words.ts";
@@ -133,10 +133,11 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 
 /** The key a one-off question is recorded under; no Lesson id. */
 const ONE_OFF_TARGET = "one-off";
+const CREDENTIAL_REFUSAL = "carries a credential; a Lesson is kept beyond this session, so it is never sent.";
 /** What the Lessons store keeps of a Lesson's evidence (the wiki: 10 items). */
 const EVIDENCE_ITEMS = 10;
 /** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */
-export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string, parts: readonly string[]) => boolean; sentFrom?: (text: string) => number | undefined };
+export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string, parts: readonly string[]) => boolean; sentFrom?: (text: string) => number | undefined; carries?: (text: string) => boolean };
 
 function recordBody(params: LessonRequest, context: ToolContext, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
   const type = TYPE_OF[params.kind];
@@ -151,9 +152,13 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     if (named) return fail(`a Lesson stands on its own: say what it teaches without naming ${named}, which can be retired later. To replace ${named}, pass \`supersedes: ${named}\`.`);
     const evidence = evidenceOf(evidenceId, context, { failed: true, error: true });
     const why = evidence ? undefined : notAFailure(evidenceId, context);
-    if (!evidence) return fail(why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored).`);
-    const fix = evidenceOf(params.fix?.trim() ?? "", context, { worked: true });
-    if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command or tool call that worked instead (exit 0, no error).");
+    if (!evidence) return fail(`${why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored).`}${citable(context, "failure", checks.carries)}`);
+    const fixNamed = params.fix?.trim() ?? "";
+    const fix = evidenceOf(fixNamed, context, { worked: true });
+    if (!fix) return fail(`${notAFix(fixNamed, context)}a gotcha Lesson needs \`fix\`: the C<n> of the command or tool call that worked instead (exit 0, no error).${citable(context, "fix", checks.carries)}`);
+    // A run the ledger redacted is never sent; say so before any check that would read `<redacted>` as words.
+    const redacted = ([[evidence, "the evidence"], [fix, "the fix"]] as const).find(([item]) => item.text === REDACTED_VALUE);
+    if (redacted) return fail(`${redacted[0].id} (${redacted[1]}) ${CREDENTIAL_REFUSAL}`);
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
@@ -246,13 +251,17 @@ function liftBody(params: LessonRequest, context: ToolContext, checks: RuleCheck
 export function lessonBodyOf(params: LessonRequest, context: ToolContext, credentials: () => SpanCredentials, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
   // Before any check: they are not all linear, and 120k characters once held pi for 42 s (security review SEC-003).
   if (Math.max((params.text ?? "").trim().length, (params.quote ?? "").trim().length) > LESSON_TEXT_MAX) return fail(`a Lesson is at most ${LESSON_TEXT_MAX} characters.`);
-  const body = params.kind === "obsolete" ? obsoleteBody(params, context, checks) : params.kind === "lift" ? liftBody(params, context, checks) : recordBody(params, context, cwd, checks);
+  let known: SpanCredentials | undefined;
+  // One credential check for the refusal below and for the ids a refusal offers, so it never offers one this refuses.
+  const carries = (text: string) => text === REDACTED_VALUE || scrubCredentials(text, (known ??= credentials())).redacted > 0;
+  const body = params.kind === "obsolete" ? obsoleteBody(params, context, checks) : params.kind === "lift" ? liftBody(params, context, checks) : recordBody(params, context, cwd, { ...checks, carries });
   if (!body.ok) return body;
   const value = body.value;
   if (Math.max(value.text?.length ?? 0, value.quote?.length ?? 0) > LESSON_TEXT_MAX) return fail(`a Lesson is at most ${LESSON_TEXT_MAX} characters.`);
-  const texts = [value.text, value.quote, value.fix?.text, ...value.evidence.map((item) => item.text)].filter((text): text is string => text !== undefined);
-  const known = credentials();
-  if (texts.some((text) => text === REDACTED_VALUE || scrubCredentials(text, known).redacted > 0)) return fail("the Lesson or its evidence carries a credential; a Lesson is kept beyond this session, so it is never sent.");
+  // Each part by name, so a refused model changes the part that carries it rather than retrying the same one.
+  const parts: [string, string | undefined][] = [["the Lesson's text", value.text], ["its quote", value.quote], [`${value.fix?.id} (the fix)`, value.fix?.text], ...value.evidence.map((item): [string, string] => [`${item.id} (the evidence)`, item.text])];
+  const carrier = parts.find(([, text]) => text !== undefined && carries(text));
+  if (carrier) return fail(`${carrier[0]} ${CREDENTIAL_REFUSAL}`);
   const command = (text: string) => cut(repoRelative(text, cwd));
   return { ok: true, value: {
     ...value, ...(value.type === "gotcha" && value.text ? { text: repoRelative(value.text, cwd) } : {}),

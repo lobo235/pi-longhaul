@@ -8,6 +8,25 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Fixed
+
+- **A file path is no credential.** An absolute path with a digit and both cases (`/home/user42/dev/App`) fit the
+  long mixed-case shape a random credential has, since base64 allows `/`. Within 40 characters of a credential word
+  (`grep DEPLOY_TOKEN /home/…`, `PWD=/home/…`) it was redacted, and learned as one of the span's credentials without its
+  slash, so the project's path was then taken out of everything the summarizer wrote and every command run in the
+  project was refused as a Lesson's fix (a live session, 2026-12-10). A `~/`, `./`, `../` or `/home/`-style path is
+  never random-looking now; a key base64 starts with a slash still is. On five real transcripts the change dropped
+  23 learned values, every one of them a path.
+- **The newest runs are citable.** The ids a gotcha Lesson can cite came only from what followed the latest
+  compaction, so the runs of the kept window, often the very failure a Lesson is about, had none until the next
+  compaction, which then numbered them before the newer runs and so changed what a cited id meant. The live record
+  now counts the kept window, numbered as the next compaction will number it.
+- **A refused gotcha says why, and what it can cite.** A refusal names the id that failed and why (not in the record:
+  `longhaul_recall` also lists runs a compaction retired, which a Lesson cannot cite; exited 0; exited non-zero, so no
+  fix; not an id at all), names the part that carries a credential (`C4 (the fix)`) rather than "the Lesson or its
+  evidence", and ends with up to three recent runs it can cite, with their exit codes, plus the newest errors for a
+  failure. A live session guessed eight ids before one was taken.
+
 ## [v1.7.0] - 2026-12-10
 
 ### Added
