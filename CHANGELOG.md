@@ -16,6 +16,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
   answer says it was not sent. Lessons come from a correction (a rule) or a dead end (a gotcha) alone, and the
   `longhaul:lesson` event's `type` is `rule` or `gotcha`. The tool's Lesson guidance and the `lesson` field say so;
   with Lessons off, the model sees exactly what it saw before.
+- **A gotcha whose fix changes the machine is refused.** In a long test session a gotcha's fix symlinked `python`
+  into the developer's own bin directory and passed every evidence check. A fix that uses `sudo`, installs a package
+  or a global tool, changes a global git setting, pipes a script from the network into a shell, or writes outside
+  the repository, `/tmp` and `/dev` is now refused, with the part that did it.
+- **New Lessons and changes to Lessons are capped apart.** `lessons.perSession` (5) now bounds new Lessons, and as
+  many changes (`supersedes`, `obsolete`, a lift) separately: a session that retired two wrong Lessons could no
+  longer record the rule that replaced them. The answer counts each (`1 of 5 new this session`).
+- **Lesson calls the model got wrong now land, or say how to.** An evidence or fix id with an explanation after it
+  (`E1: open testdata/…`) counts as the id; `supersedes` asks for a Lesson without `lesson: true` (it was kept for
+  the session only, silently); a session record's id where a Lesson id belongs (`supersedes: R2`) is named as such;
+  a lift or `obsolete` refused on words that replaced a rule rather than withdrew it points to `supersedes`; and a
+  gotcha that names another Lesson (`L1's copy no longer works`) is refused with `supersedes` offered instead.
 
 ### Fixed
 

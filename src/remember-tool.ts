@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, lessonBodyOf, lessonsWritten, whereOf, type LessonEvent, type LessonRequest } from "./lessons.ts";
+import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, lessonBodyOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -81,7 +81,7 @@ const LESSON_PARAMETERS = Type.Object({
 });
 
 const lessonGuideline = (perSession: number) =>
-  `With \`lesson: true\` a correction or dead end is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), or a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked). A decision is never a Lesson, and neither are progress, results, hashes, a ruling for one task, or an approval. Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson that stopped holding: kind obsolete, target L<n>, evidence; a rule Lesson the user withdrew: kind lift, target L<n>, quote; a replacement: \`supersedes: L<n>\`.`;
+  `With \`lesson: true\` a correction or dead end is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} new Lessons and ${perSession} changes to Lessons per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), or a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked, which must work from inside the repository: no sudo, no install, no write outside it). A decision is never a Lesson, and neither are progress, results, hashes, a ruling for one task, or an approval. Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson stands on its own: its text names no other L<n>. When the user revises or replaces a rule a listed Lesson holds, record their new rule with \`supersedes: L<n>\`; a Lesson that stopped holding: kind obsolete, target L<n>, evidence C<n>/E<n>; a rule Lesson the user withdrew: kind lift, target L<n>, quote.`;
 
 type RememberDeps = { readConfig: ReadFileFn; now: () => Date };
 
@@ -100,7 +100,8 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
     ],
     parameters: lessons.enabled ? LESSON_PARAMETERS : PARAMETERS,
     executionMode: "sequential",
-    async execute(_toolCallId, params, signal, _onUpdate, ctx: ExtensionContext) {
+    async execute(_toolCallId, raw, signal, _onUpdate, ctx: ExtensionContext) {
+      const params = { ...raw, evidence: refOf(raw.evidence), ...((raw as LessonRequest).fix === undefined ? {} : { fix: refOf((raw as LessonRequest).fix) }) };
       const config = resolveStateConfig(deps.readConfig);
       if (config.lessons.enabled && asksForLesson(params as LessonRequest)) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal);
       const mapped = proposalOf(params as RememberParams);
@@ -113,13 +114,17 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
         log: context.log, resolver: context.index, caps: config.caps, nearDuplicateThreshold: config.nearDuplicateThreshold, rememberCap: config.rememberPerSpan,
         now: () => deps.now().toISOString(), appendEntry: (customType: string, data: PersistedEvent) => pi.appendEntry(customType, data),
       });
-      // lesson: true on a kind that makes no Lesson (a decision, chiefly): say so, or the model thinks it sent one.
-      const declined = config.lessons.enabled && (params as LessonRequest).lesson === true ? "\nnot sent as a Lesson: only a correction or a dead end can be one." : "";
+      // A Lesson asked for on a kind that makes none (a decision, chiefly): say so, or the model thinks it sent one.
+      const declined = config.lessons.enabled && marksLesson(params as LessonRequest) ? "\nnot sent as a Lesson: only a correction or a dead end can be one." : "";
       const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}`;
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
   });
 }
+
+// The model often explains an id in the same field ("E1: open testdata/…", 2026-12-10): the id is what it cites.
+const REF_HEAD = /^(C\d+|E\d+|u\d+|q\d+|last command|last error)\b/;
+const refOf = (value: string | undefined) => value?.trim().match(REF_HEAD)?.[1] ?? value;
 
 type ToolAnswer = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 const refused = (detail: string, code: string): ToolAnswer => ({ content: [{ type: "text", text: `not remembered: ${detail}` }], details: { ok: false, remaining: undefined, rejection: { code, detail } } });
@@ -146,12 +151,14 @@ const dropUndefined = <T extends object>(value: T): T => Object.fromEntries(Obje
 
 async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal?: AbortSignal): Promise<ToolAnswer> {
   const branch = ctx.sessionManager.getBranch();
-  const written = lessonsWritten(branch);
-  if (written >= config.lessons.perSession) return refused(`this session has written its ${config.lessons.perSession} Lessons; do not retry.`, "lesson-cap");
+  const write = lessonWriteOf(params);
+  const cap = config.lessons.perSession;
+  const written = lessonsWritten(branch, write);
+  if (written >= cap) return refused(write === "new" ? `this session has written its ${cap} new Lessons; do not retry.` : `this session has changed ${cap} Lessons; do not retry.`, "lesson-cap");
   // A Lesson can cite any message on the branch, so the whole branch's credentials: a value shown as a credential
   // before a compaction is still one (security.md T3). Scanned only for a call that is otherwise a valid Lesson.
   const credentials = () => spanCredentials(branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])));
-  const body = lessonBodyOf(params, buildToolContext(branch), credentials);
+  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd);
   if (!body.ok) return refused(body.error, "lesson");
   const carrier = body.value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, params, branch, config);
   if (!carrier.ok) return carrier.answer;
@@ -159,7 +166,7 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   pi.appendEntry(LESSON_ENTRY_TYPE, event);
   pi.events.emit(LESSON_CHANNEL, event);
   const what = event.action === "obsolete" ? `obsolete ${event.target}` : `${event.type}${event.supersedes ? ` superseding ${event.supersedes}` : ""}`;
-  const text = `${carrier.text ? `${carrier.text}\n` : ""}Lesson sent: ${what} (${written + 1} of ${config.lessons.perSession} this session).`;
+  const text = `${carrier.text ? `${carrier.text}\n` : ""}Lesson sent: ${what} (${written + 1} of ${cap} ${write === "new" ? "new" : "changes"} this session).`;
   return { content: [{ type: "text", text }], details: { ok: true, remaining: carrier.outcome?.remaining, lesson: event } };
 }
 

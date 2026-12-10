@@ -59,7 +59,7 @@ test("a dead end marked as a Lesson is remembered AND goes out on longhaul:lesso
   const { tool, ctx, emitted, entries } = setup();
   const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx);
   assert.match(result.content[0].text, /^remembered X1 /);
-  assert.match(result.content[0].text, /Lesson sent: gotcha \(1 of 5 this session\)/);
+  assert.match(result.content[0].text, /Lesson sent: gotcha \(1 of 5 new this session\)/);
   assert.deepEqual(emitted, [{
     channel: "longhaul:lesson",
     data: {
@@ -77,7 +77,7 @@ const WHERE = { cwd: "/work/example", branch: "main", commit: SHA, transcriptId:
 test("a correction marked as a Lesson is a rule: its text is the user's verified words, and the message they came from is its evidence", async () => {
   const { tool, ctx, emitted } = setup();
   const result = await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm", lesson: true }, ctx);
-  assert.match(result.content[0].text, /^remembered R1 \[u2\] never regenerate that lock with plain npm .*\nLesson sent: rule \(1 of 5 this session\)\.$/);
+  assert.match(result.content[0].text, /^remembered R1 \[u2\] never regenerate that lock with plain npm .*\nLesson sent: rule \(1 of 5 new this session\)\.$/);
   assert.deepEqual(sent(emitted), [{ v: 1, action: "record", type: "rule", text: "never regenerate that lock with plain npm", quote: "never regenerate that lock with plain npm", evidence: [{ id: "u2", kind: "user", text: "never regenerate that lock with plain npm" }], ...WHERE }]);
 });
 
@@ -90,6 +90,9 @@ test("a Lesson rests on evidence code can check: what each type accepts, and the
     ["gotcha with no fix", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1" }, /a gotcha Lesson needs `fix`/],
     ["gotcha whose fix failed too", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1", fix: "C1" }, /a gotcha Lesson needs `fix`/],
     ["evidence the ledger never saw", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C9", fix: "C2" }, /a gotcha Lesson needs `evidence`/],
+    // Seen in use (2026-12-10): the model explains the id in the same field. The id is what it cites.
+    ["evidence and fix with prose after their ids", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "E1: npm error code EUSAGE from npm ci", fix: "C2 (the legacy peer deps install) worked" }, { evidence: [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }], fix: { id: "C2", text: "npm ci --legacy-peer-deps" } }],
+    ["evidence that is prose with no id", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "npm ci failed with EUSAGE", fix: "C2" }, /a gotcha Lesson needs `evidence`/],
   ];
   for (const [name, params, expected] of cases) {
     const { tool, ctx, emitted, entries } = setup();
@@ -189,14 +192,14 @@ test("\"last error\" is the error the last command hit, not the newest id: an er
 test("kind obsolete marks a Lesson that stopped holding, on the command or error that shows it; nothing enters the session state", async () => {
   const { tool, ctx, emitted, entries } = setup();
   const result = await exec(tool, { kind: "obsolete", target: "L3", evidence: "C2", text: "plain npm ci works again on the new lock" }, ctx);
-  assert.equal(result.content[0].text, "Lesson sent: obsolete L3 (1 of 5 this session).");
+  assert.equal(result.content[0].text, "Lesson sent: obsolete L3 (1 of 5 changes this session).");
   assert.deepEqual(sent(emitted), [{ v: 1, action: "obsolete", text: "plain npm ci works again on the new lock", evidence: [{ id: "C2", kind: "command", text: "npm ci --legacy-peer-deps" }], target: "L3", ...WHERE }]);
   assert.deepEqual(entries.map((entry) => entry.customType), ["compaction-state.lesson"]);
   for (const [params, refusal] of [
     [{ kind: "obsolete", evidence: "C2" }, /obsolete needs `target`: the Lesson id, such as L3/],
-    [{ kind: "obsolete", target: "R1", evidence: "C2" }, /obsolete needs `target`: the Lesson id, such as L3/],
+    [{ kind: "obsolete", target: "R1", evidence: "C2" }, /R1 is this session's own record, not a Lesson: `target` takes the L<n>/],
     [{ kind: "obsolete", target: "L3" }, /obsolete needs `evidence`: the C<n> or E<n> that shows/],
-    [{ kind: "obsolete", target: "L3", evidence: "u2" }, /obsolete needs `evidence`: the C<n> or E<n> that shows .*\(a rule the user withdrew is a lift/],
+    [{ kind: "obsolete", target: "L3", evidence: "u2" }, /^not remembered: obsolete needs `evidence`: the C<n> or E<n> that shows L3 no longer holds\. A rule the user withdrew is a lift \(target L3, quote\); one they replaced is their new rule, a correction with `supersedes: L3`\.$/],
   ] as const) assert.match((await exec(tool, params, ctx)).content[0].text, refusal, JSON.stringify(params));
   assert.equal(emitted.length, 1);
 });
@@ -204,32 +207,90 @@ test("kind obsolete marks a Lesson that stopped holding, on the command or error
 test("a lift that targets a Lesson marks that rule obsolete on the user's withdrawing words; the session's own corrections are untouched", async () => {
   const { tool, ctx, emitted, entries } = setup();
   const result = await exec(tool, { kind: "lift", target: "L2", quote: "forget the lock rule" }, ctx);
-  assert.equal(result.content[0].text, "Lesson sent: obsolete L2 (1 of 5 this session).");
+  assert.equal(result.content[0].text, "Lesson sent: obsolete L2 (1 of 5 changes this session).");
   assert.deepEqual(sent(emitted), [{ v: 1, action: "obsolete", quote: "forget the lock rule", evidence: [{ id: "u3", kind: "user", text: "forget the lock rule, plain npm is fine for it now" }], target: "L2", ...WHERE }]);
   assert.deepEqual(entries.map((entry) => entry.customType), ["compaction-state.lesson"]);
   assert.match((await exec(tool, { kind: "lift", target: "L2", quote: "words the user never wrote" }, ctx)).content[0].text, /^not remembered: .*quote/);
   // Longhaul never sees the Lesson's rule, so it cannot check the words name it; they must at least withdraw something.
-  assert.match((await exec(tool, { kind: "lift", target: "L2", quote: "never regenerate that lock" }, ctx)).content[0].text, /^not remembered: a lift needs the user's words withdrawing a rule/);
+  // Seen in use (2026-12-10): a rule the user replaced, lifted again and again; the refusal names the way that works.
+  assert.match((await exec(tool, { kind: "lift", target: "L2", quote: "never regenerate that lock" }, ctx)).content[0].text, /^not remembered: a lift needs the user's words withdrawing a rule; this message withdraws nothing\. If it replaces L2 with a new rule, record that rule as a correction with `supersedes: L2`\.$/);
   assert.equal(emitted.length, 1);
 });
 
 test("supersedes on a Lesson replaces the one it names; a value that is not a Lesson id is refused", async () => {
   const { tool, ctx, emitted } = setup();
   const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1", fix: "C2", lesson: true, supersedes: "L4" }, ctx);
-  assert.match(result.content[0].text, /\nLesson sent: gotcha superseding L4 \(1 of 5 this session\)\.$/);
+  assert.match(result.content[0].text, /\nLesson sent: gotcha superseding L4 \(1 of 5 changes this session\)\.$/);
   assert.deepEqual([sent(emitted)[0].action, sent(emitted)[0].supersedes], ["supersede", "L4"]);
-  assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails on this lock", evidence: "C1", fix: "C2", lesson: true, supersedes: "X1" }, ctx)).content[0].text, /`supersedes` names a Lesson id/);
+  assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails on this lock", evidence: "C1", fix: "C2", lesson: true, supersedes: "the old one" }, ctx)).content[0].text, /`supersedes` names a Lesson id/);
 });
 
-test("lessons.perSession caps Lesson writes per transcript, counted from the branch so a resumed session keeps its count", async () => {
+// Seen in use (2026-12-10): supersedes R2, the session's own id for the rule, where the Lesson was L5.
+test("a session record's id where a Lesson id belongs is refused with the difference spelled out, for supersedes and for obsolete", async () => {
+  const { tool, ctx, emitted } = setup();
+  const replaced = await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm", lesson: true, supersedes: "R2" }, ctx);
+  assert.match(replaced.content[0].text, /^not remembered: R2 is this session's own record, not a Lesson: `supersedes` takes the L<n> a Lesson is listed under\.$/);
+  const retired = await exec(tool, { kind: "obsolete", target: "X1", evidence: "C2" }, ctx);
+  assert.match(retired.content[0].text, /^not remembered: X1 is this session's own record, not a Lesson: `target` takes the L<n> a Lesson is listed under\.$/);
+  assert.equal(emitted.length, 0);
+});
+
+// Seen in use (2026-12-10): a gotcha whose fix put a python symlink into the developer's own bin directory passed every
+// evidence check -- a real failure, then a command that exited 0 -- and would have taught every later session to do it.
+test("a gotcha whose fix changes the machine outside the repository is refused, and nothing is written", async () => {
+  const branch = chain([
+    userEntry("m1", "Run the tests"),
+    assistantEntry("a1", "running", [{ name: "bash", arguments: { command: "make test" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "make: python: No such file or directory\n\nCommand exited with code 2", true),
+    assistantEntry("a2", "linking", [{ name: "bash", arguments: { command: "ln -sf /usr/bin/python3 ~/.local/bin/python && make test" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "Ran 23 tests\nOK", false),
+  ]);
+  const { tool, ctx, emitted, entries } = setup(ENABLED, branch);
+  const result = await exec(tool, { kind: "dead-end", text: "make test needs a python on PATH", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.equal(result.content[0].text, "not remembered: a gotcha's fix must work from inside the repository; C2 changes this machine (`ln -sf /usr/bin/python3 ~/.local/bin/python`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.");
+  assert.equal(emitted.length + entries.length, 0);
+});
+
+// Seen in use (2026-12-10): "L1's .orig copy no longer works…" -- read after L1 is retired, it points at nothing.
+test("a gotcha that names another Lesson by id is refused, and the refusal offers supersedes instead", async () => {
+  const { tool, ctx, emitted } = setup();
+  const result = await exec(tool, { kind: "dead-end", text: "L1's plain npm ci no longer works on this lock; use the legacy peer deps install", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.equal(result.content[0].text, "not remembered: a Lesson stands on its own: say what it teaches without naming L1, which can be retired later. To replace L1, pass `supersedes: L1`.");
+  assert.equal(emitted.length, 0);
+});
+
+// Seen in use (2026-12-10): a revised rule sent with supersedes but no lesson flag was kept for the session only, and the
+// Lesson it was meant to replace stayed in every later brief.
+test("supersedes asks for a Lesson on its own: without the lesson flag a correction still replaces the Lesson it names", async () => {
+  const { tool, ctx, emitted } = setup();
+  const result = await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm", supersedes: "L4" }, ctx);
+  assert.match(result.content[0].text, /\nLesson sent: rule superseding L4 \(1 of 5 changes this session\)\.$/);
+  assert.deepEqual([sent(emitted)[0].action, sent(emitted)[0].supersedes], ["supersede", "L4"]);
+});
+
+test("supersedes on a kind that makes no Lesson says it was not sent, so the model does not think the old Lesson is gone", async () => {
+  const { tool, ctx, emitted } = setup();
+  const result = await exec(tool, { kind: "decision", text: "use the legacy peer deps install here", evidence: "C2", supersedes: "L4" }, ctx);
+  assert.match(result.content[0].text, /^remembered D1 [^]*\nnot sent as a Lesson: only a correction or a dead end can be one\.$/);
+  assert.equal(emitted.length, 0);
+});
+
+// Seen in use (2026-12-10): a session spent its Lessons on cleanup -- retiring a wrong one, recording its replacement --
+// and the cap then refused the rule that mattered. New Lessons and changes to existing ones count apart.
+test("lessons.perSession caps new Lessons and changes to Lessons separately, counted from the branch so a resumed session keeps its count", async () => {
   const fake = fakePi({ exec: gitOnMain });
   registerRememberTool(fake.pi, { readConfig: () => '{"lessons":{"enabled":true,"perSession":2}}', now });
   const tool = fake.tools[0];
-  const earlier = [...session(), customEntry("l1", "compaction-state.lesson", { v: 1 }), customEntry("l2", "compaction-state.lesson", { v: 1 })];
-  const { ctx } = fakeCtx({ branch: chain(earlier), cwd: "/work/example" });
-  const result = await exec(tool, { kind: "obsolete", target: "L3", evidence: "C2" }, ctx);
-  assert.equal(result.content[0].text, "not remembered: this session has written its 2 Lessons; do not retry.");
+  const lessons = (...actions: string[]) => actions.map((action, index) => customEntry(`l${index}`, "compaction-state.lesson", { v: 1, action }));
+  const after = (...actions: string[]) => fakeCtx({ branch: chain([...session(), ...lessons(...actions)]), cwd: "/work/example" }).ctx;
+  const newRule = { kind: "correction", quote: "never regenerate that lock with plain npm", lesson: true };
+  const retire = { kind: "obsolete", target: "L3", evidence: "C2" };
+  assert.equal((await exec(tool, newRule, after("record", "record"))).content[0].text, "not remembered: this session has written its 2 new Lessons; do not retry.");
   assert.equal(fake.emitted.length + fake.entries.length, 0);
+  assert.equal((await exec(tool, retire, after("record", "record"))).content[0].text, "Lesson sent: obsolete L3 (1 of 2 changes this session).");
+  assert.equal((await exec(tool, { ...retire, target: "L4" }, after("obsolete", "supersede"))).content[0].text, "not remembered: this session has changed 2 Lessons; do not retry.");
+  assert.match((await exec(tool, newRule, after("obsolete", "supersede"))).content[0].text, /\nLesson sent: rule \(1 of 2 new this session\)\.$/);
+  assert.match((await exec(tool, { ...newRule, supersedes: "L4" }, after("supersede", "obsolete"))).content[0].text, /^not remembered: this session has changed 2 Lessons/);
 });
 
 test("a Lesson outlives the session, so one whose text or evidence carries a credential is refused whole, never sent (security.md T3)", async () => {
@@ -262,7 +323,7 @@ test("an item already in the session state can still be marked as a Lesson: the 
   const params = { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1" };
   const { ctx: later } = fakeCtx({ branch: chain([...session(), customEntry("x1", "compaction-state.event", { source: "remember", span: 1, at: "2026-12-08T11:00:00.000Z", seq: 1, kind: "deadEnd.add", id: "X1", text: params.text, evidence: "C1" })]), cwd: "/work/example" });
   const result = await exec(tool, { ...params, fix: "C2", lesson: true }, later);
-  assert.equal(result.content[0].text, "X1 is already in the state.\nLesson sent: gotcha (1 of 5 this session).");
+  assert.equal(result.content[0].text, "X1 is already in the state.\nLesson sent: gotcha (1 of 5 new this session).");
   assert.equal(emitted.length, 1);
 });
 
@@ -290,7 +351,8 @@ test("lessons on: the model is shown the Lesson fields, the obsolete kind and th
   assert.match(JSON.stringify(tool.parameters.properties.kind), /"obsolete"/);
   const guidelines = (tool as unknown as { promptGuidelines: string[] }).promptGuidelines;
   assert.equal(guidelines.length, 4);
-  assert.match(guidelines[3], /at most 3 per session/);
+  assert.match(guidelines[3], /at most 3 new Lessons and 3 changes to Lessons per session/);
+  assert.match(guidelines[3], /must work from inside the repository/);
   // A decision is this task's: the model is never offered one as a Lesson (2026-12-09).
   assert.doesNotMatch(guidelines[3], /\(decision:/);
   assert.match(guidelines[3], /A decision is never a Lesson/);

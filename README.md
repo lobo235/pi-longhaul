@@ -235,21 +235,28 @@ sessions. Without such a listener, turning Lessons on achieves nothing.
 | call | Lesson | evidence code checks |
 |---|---|---|
 | `correction` + `lesson: true` | a rule | the quote, verified against your message |
-| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked |
+| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked, which must not change the machine outside the repository |
 | `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
 | `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws something |
 
 Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command that ran last) and `last error` (the error
-the command that failed last hit) work too; they name a record, which is then checked the same way.
+the command that failed last hit) work too; they name a record, which is then checked the same way. An id followed
+by an explanation (`E1: open testdata/…`) counts as the id.
 A decision is never a Lesson: it belongs to its task, and one marked `lesson: true` is remembered for this session
 only, with an answer that says so. Nor is a failure that left no record, such as a run that exits 0 having silently
 done less: a gotcha needs the failure it records, so keep such a Lesson with your listener's own tools.
-Either of the first two can add `supersedes: L<n>`. Lesson ids come from the listener's store, and Longhaul never sees
+A gotcha's fix is taught to every later session, so one that changes the machine (`sudo`, a package or global
+install, a global git setting, a script piped from the network, or a write outside the repository, `/tmp` and `/dev`)
+is refused; the check reads the command as written, so a write hidden in a script or a variable is not seen. A
+gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal offers `supersedes` instead.
+Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`; a refused lift or
+`obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
 with their evidence, never as rules ([docs/security.md](docs/security.md), T2). A Lesson whose text
-or evidence carries a credential is refused, and a session writes at most `lessons.perSession` (5) of them. With
-Lessons on, the tool's schema and guidance grow by about 1,350 characters. With them off, the model sees exactly
+or evidence carries a credential is refused. A session writes at most `lessons.perSession` (5) new Lessons, and
+as many changes to existing ones (`supersedes`, `obsolete`, a lift), counted apart so that retiring a wrong Lesson
+never costs the one that replaces it. With Lessons on, the tool's schema and guidance grow by about 1,650 characters. With them off, the model sees exactly
 what a Longhaul without the feature shows. The schema is set when the session starts, so turning Lessons on takes
 effect in the next session.
 
@@ -344,7 +351,7 @@ With `"strip"` on such an API, the active tool turn is always left whole.
 | `caps` | `hardChars` 13500, … | the rendered state's hard cap and per-section caps; `filesChars` 0 lists only counts, `learnedChars` 0 drops Learned values |
 | `claimPatterns` | `npm test`, `go test`, `pytest`, `cargo test`, `make lint`, … | leading-token patterns that turn a command into a World claim (`last test:`). A list of `{"pattern", "kind"}` with `kind` one of `test`, `build`, `lint`, `custom`. It replaces the defaults rather than adding to them, and one invalid entry discards the whole list in favour of the defaults. |
 | `rememberPerSpan` | 10 | accepted `longhaul_remember` writes per span |
-| `lessons` | `enabled` false, `perSession` 5 | Lessons (*Tools*): on only for `true`; at most `perSession` Lesson writes per session, 1 to 50 |
+| `lessons` | `enabled` false, `perSession` 5 | Lessons (*Tools*): on only for `true`; at most `perSession` new Lessons and as many changes to Lessons per session, 1 to 50 |
 | `nearDuplicateThreshold` | 0.8 | word overlap at or above which a new item counts as a duplicate |
 | `narrativePolicy` | `fixableRetries` 1, `maxChunks` 4, `outputTokens` 3000, `timeoutMs` 30 min | how hard the diff call tries: retries per format slip, chunks for a very large span, the answer's output budget, the per-request timeout |
 | `narrativeMode` | `single` | `turns` asks for one section per turn in a continuing conversation, with checks between turns. Opt-in, for models that struggle with one large diff or skip your corrections in it; more calls, not gated by the release tests. Its tuning block, `narrativeTurns`, is experimental and not part of the versioning contract. |

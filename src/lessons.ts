@@ -6,9 +6,12 @@
  * a command's exit code, an error the ledger recorded -- resolved here to its text, and anything carrying a credential
  * is refused, never sent (security.md T3).
  */
+import { homedir } from "node:os";
+
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
+import { machineChange } from "./machine-change.ts";
 import { withdrawsSomething } from "./store/lift-words.ts";
 import type { ToolContext } from "./tool-context.ts";
 
@@ -39,20 +42,35 @@ export interface LessonEvent extends LessonBody { v: 1; cwd: string; branch?: st
 export interface LessonRequest { kind: string; lesson?: boolean; quote?: string; text?: string; evidence?: string; fix?: string; target?: string; supersedes?: string }
 
 const LESSON_ID = /^L\d+$/;
+/** Why `value` is not a Lesson id; one of this session's own ids (R2, D1, X1, C3) says so, since the model mixes the two. */
+const notLessonId = (field: string, value: string) =>
+  /^[A-Z]\d+$/.test(value) ? `${value} is this session's own record, not a Lesson: \`${field}\` takes the L<n> a Lesson is listed under.` : `\`${field}\` names a Lesson id, such as L3.`;
 // No decision: one is this task's by nature, and its evidence (any command that worked) let status reports through as
 // Lessons (2026-12-09). A gotcha needs the failure it records; a rule, the user's own words.
 const TYPE_OF: Readonly<Record<string, LessonType>> = { correction: "rule", "dead-end": "gotcha" };
+
+/** A Lesson asked for by `lesson: true` or by `supersedes`, which only a Lesson can do. */
+export const marksLesson = (params: LessonRequest) => params.lesson === true || Boolean(params.supersedes?.trim());
 
 /** A call that asks for a Lesson: a marked correction or dead end, an `obsolete`, or a lift of a Lesson. */
 export function asksForLesson(params: LessonRequest): boolean {
   if (params.kind === "obsolete") return true;
   if (params.kind === "lift") return LESSON_ID.test(params.target?.trim() ?? "");
-  return params.lesson === true && Object.hasOwn(TYPE_OF, params.kind);
+  return marksLesson(params) && Object.hasOwn(TYPE_OF, params.kind);
 }
 
-/** Lesson writes already on the branch, whatever their action. */
-export function lessonsWritten(branch: ReadonlyArray<{ type: string; customType?: string }>): number {
-  return branch.filter((entry) => entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE).length;
+/**
+ * A Lesson write adds a Lesson, or changes one already kept (supersede, obsolete, a lift). Each has its own cap, so
+ * retiring a wrong Lesson never costs the session the one that replaces it.
+ */
+export type LessonWrite = "new" | "change";
+const writeOfAction = (action: unknown): LessonWrite => (action === "supersede" || action === "obsolete" ? "change" : "new");
+export const lessonWriteOf = (params: LessonRequest): LessonWrite =>
+  params.kind === "obsolete" || params.kind === "lift" || params.supersedes?.trim() ? "change" : "new";
+
+/** Lesson writes of one kind already on the branch. */
+export function lessonsWritten(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, write: LessonWrite): number {
+  return branch.filter((entry) => entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE && writeOfAction((entry.data as { action?: unknown } | undefined)?.action) === write).length;
 }
 
 /** The words the user typed in message `ordinal`: a skill block in it is the skill author's text (security.md T2). */
@@ -102,19 +120,23 @@ function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boo
   return undefined;
 }
 
-function recordBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {
+function recordBody(params: LessonRequest, context: ToolContext, cwd: string): Resolved<LessonBody> {
   const type = TYPE_OF[params.kind];
   const supersedes = params.supersedes?.trim() || undefined;
-  if (supersedes && !LESSON_ID.test(supersedes)) return fail("`supersedes` names a Lesson id, such as L3.");
+  if (supersedes && !LESSON_ID.test(supersedes)) return fail(notLessonId("supersedes", supersedes));
   const action = supersedes ? "supersede" : "record";
   const evidenceId = params.evidence?.trim() ?? "";
   // The words the carrying remember write records (remember-tool.ts proposalOf), so the check sees what is stored.
   const text = params.text?.trim() || params.quote?.trim() || "";
   if (type === "gotcha") {
+    const named = /\bL\d+\b/.exec(text)?.[0];
+    if (named) return fail(`a Lesson stands on its own: say what it teaches without naming ${named}, which can be retired later. To replace ${named}, pass \`supersedes: ${named}\`.`);
     const evidence = evidenceOf(evidenceId, context, { failed: true, error: true });
     if (!evidence) return fail("a gotcha Lesson needs `evidence`: the failure, an E<n> or a C<n> that exited non-zero.");
     const fix = evidenceOf(params.fix?.trim() ?? "", context, { worked: true });
     if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command that worked instead (exit 0).");
+    const change = machineChange(fix.text, cwd, homedir());
+    if (change) return fail(`a gotcha's fix must work from inside the repository; ${fix.id} changes this machine (\`${change.slice(0, 200)}\`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.`);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
   // A rule: the words the correction itself is verified on, so a rule is only ever the user's.
@@ -126,9 +148,9 @@ function recordBody(params: LessonRequest, context: ToolContext): Resolved<Lesso
 
 function obsoleteBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {
   const target = params.target?.trim() ?? "";
-  if (!LESSON_ID.test(target)) return fail("obsolete needs `target`: the Lesson id, such as L3.");
+  if (!LESSON_ID.test(target)) return fail(target ? notLessonId("target", target) : "obsolete needs `target`: the Lesson id, such as L3.");
   const evidence = evidenceOf(params.evidence?.trim() ?? "", context, { anyCommand: true, error: true });
-  if (!evidence) return fail("obsolete needs `evidence`: the C<n> or E<n> that shows the Lesson no longer holds (a rule the user withdrew is a lift: target L<n>, quote).");
+  if (!evidence) return fail(`obsolete needs \`evidence\`: the C<n> or E<n> that shows ${target} no longer holds. A rule the user withdrew is a lift (target ${target}, quote); one they replaced is their new rule, a correction with \`supersedes: ${target}\`.`);
   return { ok: true, value: { action: "obsolete", text: params.text?.trim() || undefined, evidence: [evidence], target } };
 }
 
@@ -142,13 +164,14 @@ function liftBody(params: LessonRequest, context: ToolContext): Resolved<LessonB
   if (!resolved.ok) return fail("a lift quotes the user's withdrawing words: `quote` must be a substring of one user message, 12+ characters.");
   const { text, ordinal } = resolved.quote;
   const message = userWords(context, ordinal) ?? text;
-  if (!withdrawsSomething(message)) return fail("a lift needs the user's words withdrawing a rule; this message withdraws nothing.");
-  return { ok: true, value: { action: "obsolete", quote: text, evidence: [{ id: ordinal, kind: "user", text: message }], target: params.target!.trim() } };
+  const target = params.target!.trim();
+  if (!withdrawsSomething(message)) return fail(`a lift needs the user's words withdrawing a rule; this message withdraws nothing. If it replaces ${target} with a new rule, record that rule as a correction with \`supersedes: ${target}\`.`);
+  return { ok: true, value: { action: "obsolete", quote: text, evidence: [{ id: ordinal, kind: "user", text: message }], target } };
 }
 
 /** The Lesson a call asks for, resolved and checked; the error says what to fix. */
-export function lessonBodyOf(params: LessonRequest, context: ToolContext, credentials: () => SpanCredentials): Resolved<LessonBody> {
-  const body = params.kind === "obsolete" ? obsoleteBody(params, context) : params.kind === "lift" ? liftBody(params, context) : recordBody(params, context);
+export function lessonBodyOf(params: LessonRequest, context: ToolContext, credentials: () => SpanCredentials, cwd: string): Resolved<LessonBody> {
+  const body = params.kind === "obsolete" ? obsoleteBody(params, context) : params.kind === "lift" ? liftBody(params, context) : recordBody(params, context, cwd);
   if (!body.ok) return body;
   const value = body.value;
   if (Math.max(value.text?.length ?? 0, value.quote?.length ?? 0) > LESSON_TEXT_MAX) return fail(`a Lesson is at most ${LESSON_TEXT_MAX} characters.`);
