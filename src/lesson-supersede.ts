@@ -105,6 +105,10 @@ function sharedWords(part: string, said: ReadonlySet<string>): string[] {
 }
 /** The words of a set counted once: "force-push" and its pieces "force" and "push" are one word (SEC-010). */
 
+/** The sentence of `message` that withdraws `part` by name, as the question quotes it; the message's start if none does. */
+const withdrawingSentence = (message: string, part: string) =>
+  message.slice(0, JUDGED_CHARS).split(/(?<=[.!?])\s+|\n+/).find((sentence) => liftNamesRule(sentence, part)) ?? message;
+
 /**
  * Why a superseding rule cannot go yet, naming every part of the old rule it leaves out or carries against the user's
  * quoted words. Seen in every round (2026-12-10): a revision quoted alone lost the rest of the old rule; rounds 8 and 9:
@@ -149,7 +153,7 @@ export function supersedeRefusal(target: string, oldRule: string, oldParts: stri
     unnamed.length && `Your quote leaves out ${listed(unnamed)}, which the user's quoted words speak about (${words(unnamed)}): if the user changed or withdrew ${g(unnamed).it}, leave ${g(unnamed).it} out and ${g(unnamed).they} ${g(unnamed).is} dropped on your next call; if ${g(unnamed).they} still ${g(unnamed).holds}, join ${g(unnamed).it} with … in ${target}'s words.`,
     decided.length && `Your quote carries ${listed(decided)}, which the user's words speak about (${words(decided, heard)}): theirs decide ${g(decided).it}. Leave ${g(decided).it} out and ${g(decided).they} ${g(decided).is} dropped, or quote the user's words that keep ${g(decided).it}.`,
     stuck.length && `Your quote carries ${listed(stuck)} again: asked whether the user's message withdraws ${g(stuck).it}, you left ${g(stuck).it} out, so ${g(stuck).they} ${g(stuck).is} dropped. Leave ${g(stuck).it} out; the user's own words keep what of ${g(stuck).it} still holds.`,
-    against.length && `Your quote carries ${listed(against)}, which the user's message may withdraw ("${withdrawal.get(against[0])!.slice(0, 160)}"): if it does, leave ${g(against).it} out, and the user's own words keep what of ${g(against).it} still holds; if it does not, send ${g(against).it} again and ${g(against).they} ${g(against).is} kept.`,
+    against.length && `Your quote carries ${listed(against)}, which the user's message may withdraw ("${withdrawingSentence(withdrawal.get(against[0])!, against[0]).slice(0, 160)}"): if it does, leave ${g(against).it} out, and the user's own words keep what of ${g(against).it} still holds; if it does not, send ${g(against).it} again and ${g(against).they} ${g(against).is} kept.`,
     ...negated.map(([part, words]) => `Your quote carries "${part.slice(0, 160)}", which the user's words put under "${words}": if that withdraws it, leave it out and it is dropped; if it still holds beside their words, send it again and it is kept.`),
     spoken.length && `Your quote carries ${listed(spoken)}, which the user's words speak about (${words(spoken, heard)}): if the user changed or withdrew ${g(spoken).it}, ${spoken.every((part) => touches(part, said)) ? `leave ${g(spoken).it} out and ${g(spoken).they} ${g(spoken).is} dropped` : `quote their words that say so, and leave ${g(spoken).it} out`}; if ${g(spoken).they} still ${g(spoken).holds} as written, send ${g(spoken).it} again and ${g(spoken).they} ${g(spoken).is} kept.`,
   ].filter(Boolean);

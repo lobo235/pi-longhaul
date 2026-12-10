@@ -1557,6 +1557,16 @@ test("a list item below a wrapped item keeps its heading", async () => {
   assert.match(String(sent(emitted)[0]?.text), /^Never do these on prod: › restart nginx$/, result.content[0].text);
 });
 
+// Ponytail review: the question quoted the message's first 160 characters, unrelated text in a long message.
+test("the withdrawal question quotes the user's sentence that withdraws, not the message's start", async () => {
+  const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
+  const forget = "We shipped yesterday; the dashboards look fine and the on-call week was quiet, thanks for the quick turnaround on the alert routing and the runbook edits. Forget the jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const entries = [two, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+  const l7 = "Two rules for this handbook from now on: write in plain US English with no jargon";
+  const asked = await stepper(entries, { L7: { text: l7, type: "rule" } })({ kind: "correction", quote: `engineers read this handbook, jargon is fine. Keep plain US English … ${l7}`, supersedes: "L7", lesson: true });
+  assert.match(asked.text, /may withdraw \("Forget the jargon rule I gave earlier/, asked.text);
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {
