@@ -263,7 +263,10 @@ Either of the first two can add `supersedes: L<n>`, which asks for a Lesson with
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new quote leaves out a clause of
 it that the user's words do not mention, the call is refused with the clause named, and the clause can be joined to
 the quote with `…` in the old rule's own words, as long as one part is still the user's. Sending the same call again
-says the user's words replace all of `L<n>`. A listener that does not answer turns this check off. A refused lift or
+says the user's words replace all of `L<n>`. A listener that does not answer turns this check off. When the
+listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user retires a rule, with a
+lift. A lift quoting a rule this session already sent counts as withdrawing: the user's new rule replaced the old
+one, even when it withdraws nothing in so many words. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
@@ -289,11 +292,12 @@ left out), so the listener can judge it against the rule it holds.
 Listen with `pi.events.on("longhaul:lesson", handler)`. Longhaul also records each write on the transcript as a
 `compaction-state.lesson` entry, which is what the per-session cap counts.
 
-Before a rule supersedes `L<n>`, Longhaul emits `longhaul:lesson-text` with `{ "v": 1, "id": "L3" }` and reads the
-same object back right after: a listener that knows `L3` sets `text` to its words, synchronously, before its first
-`await` (pi's event bus calls listeners in order, in the same tick). Leave `text` unset for a Lesson you do not hold
-or that is no longer active. Longhaul never asks for anything else, and an answer can only make it refuse a call or
-let the model carry that Lesson's own words forward.
+Before a rule supersedes `L<n>`, and before `obsolete` of `L<n>`, Longhaul emits `longhaul:lesson-text` with
+`{ "v": 1, "id": "L3" }` and reads the same object back right after: a listener that knows `L3` sets `text` to its
+words and `type` to `rule` or `gotcha`, synchronously, before its first `await` (pi's event bus calls listeners in
+order, in the same tick). Leave both unset for a Lesson you do not hold or that is no longer active. Longhaul never
+asks for anything else, and an answer can only make it refuse a call or let the model carry that Lesson's own words
+forward.
 
 ## Configuration
 

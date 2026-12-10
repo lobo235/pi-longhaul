@@ -35,6 +35,11 @@ entries and log event types. Rendered state text, prompt wording and section lay
   `longhaul:lesson-text` question, and refuses a quote that leaves out a clause the user's words never mention,
   naming it. The clause can be joined to the quote with `…`, in the old rule's own words; sending the same call
   again says the user replaced all of it. A listener that does not answer turns the check off.
+- **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
+  listener that refuses that (pi-lessons-wiki does) did so after Longhaul had answered "Lesson sent", so the old rule
+  stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
+  a command or an error and points to a lift, and a lift that quotes a rule this session already sent counts as
+  withdrawing the old one.
 - **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
   package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
   (`C11`), slips with the shell itself (a pipe that hid an exit code, backticks inside double quotes), and progress
@@ -49,7 +54,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ### Added
 
-- The `longhaul:lesson-text` question (version 1): `{ v: 1, id }`, answered in place by a listener that sets `text`.
+- The `longhaul:lesson-text` question (version 1): `{ v: 1, id }`, answered in place by a listener that sets `text`
+  and `type`.
 
 ### Fixed
 

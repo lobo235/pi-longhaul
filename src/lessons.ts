@@ -81,7 +81,8 @@ export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: stri
   const sentHere = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []));
   // A change names an L<n> this session cannot map to what it sent, so it may have retired anything sent before it.
   const lastChange = sentHere.map((earlier) => earlier.action !== "record").lastIndexOf(true);
-  return sentHere.slice(lastChange + 1).find((earlier) => earlier.type === body.type && earlier.text && words(earlier.text).includes(mine))?.text;
+  // The change itself was not followed by one: it is compared too (the same supersede sent twice).
+  return sentHere.slice(Math.max(lastChange, 0)).find((earlier) => earlier.type === body.type && earlier.text && words(earlier.text).includes(mine))?.text;
 }
 
 /**
@@ -89,8 +90,9 @@ export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: stri
  * knows the Lesson. Longhaul never fetches a Lesson itself; with no listener the text stays unknown.
  */
 export const LESSON_TEXT_CHANNEL = "longhaul:lesson-text";
-export type LessonTextQuery = { v: 1; id: string; text?: string };
-export type LessonLookup = (id: string) => string | undefined;
+export type LessonTextQuery = { v: 1; id: string; text?: string; type?: string };
+/** What the listener said about a Lesson: its words and its type, each only if it knows them. */
+export type LessonLookup = (id: string) => { text?: string; type?: string } | undefined;
 
 const COMMON = new Set("about after again also always before both but can does each every from have here into just keep more must never none not now only over same should some still such than that the their them then there these they this those under until used uses when where which while will with without would your".split(" "));
 /** The words that carry a rule's meaning: four letters or more, not common, a plural or third-person -s folded. */
@@ -213,7 +215,7 @@ function quotedParts(asked: string, context: ToolContext, carried = ""): QuotedP
 }
 
 /** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */
-export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string) => boolean };
+export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string) => boolean; sentRules?: readonly string[] };
 
 function recordBody(params: LessonRequest, context: ToolContext, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
   const type = TYPE_OF[params.kind];
@@ -236,7 +238,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
   // A rule: the words the correction itself is verified on, so a rule is only ever the user's.
-  const oldText = supersedes ? checks.lookup?.(supersedes) : undefined;
+  const oldText = supersedes ? checks.lookup?.(supersedes)?.text : undefined;
   const parts = quotedParts((params.quote ?? params.text ?? "").trim(), context, oldText);
   if (!parts) return fail(`a rule Lesson quotes the user: \`quote\` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …${oldText ? `; a clause of ${supersedes} may be joined in its own words` : ""}).`);
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
@@ -258,11 +260,13 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: parts.flatMap((part) => (part.ordinal ? [{ id: part.ordinal, kind: "user" as const, text: part.text }] : [])), supersedes } };
 }
 
-function obsoleteBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {
+function obsoleteBody(params: LessonRequest, context: ToolContext, checks: RuleChecks): Resolved<LessonBody> {
   const target = params.target?.trim() ?? "";
   if (!LESSON_ID.test(target)) return fail(target ? notLessonId("target", target) : "obsolete needs `target`: the Lesson id, such as L3.");
   const evidence = evidenceOf(params.evidence?.trim() ?? "", context, { anyCommand: true, error: true });
   if (!evidence) return fail(`obsolete needs \`evidence\`: the C<n> or E<n> that shows ${target} no longer holds. A rule the user withdrew is a lift (target ${target}, quote); one they replaced is their new rule, a correction with \`supersedes: ${target}\`.`);
+  // Seen in use (2026-12-10): rules retired on a commit; the wiki refuses that after "Lesson sent", and nobody knows.
+  if (evidence.kind !== "user" && checks.lookup?.(target)?.type === "rule") return fail(`${target} is a rule, and only the user retires a rule: a lift (target ${target}) quoting their words, the ones that withdraw it or the new rule of theirs that replaces it.`);
   return { ok: true, value: { action: "obsolete", text: params.text?.trim() || undefined, evidence: [evidence], target } };
 }
 
@@ -271,19 +275,21 @@ function obsoleteBody(params: LessonRequest, context: ToolContext): Resolved<Les
  * rule, so it cannot check that they name it (security.md T2); the message must withdraw something, and goes out whole
  * as the evidence, for the listener to judge against the rule it holds.
  */
-function liftBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {
+function liftBody(params: LessonRequest, context: ToolContext, checks: RuleChecks): Resolved<LessonBody> {
   const resolved = context.index.resolve((params.quote ?? params.text ?? "").trim());
   if (!resolved.ok) return fail("a lift quotes the user's withdrawing words: `quote` must be a substring of one user message, 12+ characters.");
   const { text, ordinal } = resolved.quote;
   const message = userWords(context, ordinal) ?? text;
   const target = params.target!.trim();
-  if (!withdrawsSomething(message)) return fail(`a lift needs the user's words withdrawing a rule; this message withdraws nothing. If it replaces ${target} with a new rule, record that rule as a correction with \`supersedes: ${target}\`.`);
+  // The user's own new rule, already sent this session, replaces the old one even if it withdraws nothing in so many words.
+  const replacing = checks.sentRules?.some((rule) => rule.toLowerCase().includes(text.toLowerCase()));
+  if (!withdrawsSomething(message) && !replacing) return fail(`a lift needs the user's words withdrawing a rule; this message withdraws nothing. If it replaces ${target} with a new rule, record that rule as a correction with \`supersedes: ${target}\`.`);
   return { ok: true, value: { action: "obsolete", quote: text, evidence: [{ id: ordinal, kind: "user", text: message }], target } };
 }
 
 /** The Lesson a call asks for, resolved and checked; the error says what to fix. */
 export function lessonBodyOf(params: LessonRequest, context: ToolContext, credentials: () => SpanCredentials, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
-  const body = params.kind === "obsolete" ? obsoleteBody(params, context) : params.kind === "lift" ? liftBody(params, context) : recordBody(params, context, cwd, checks);
+  const body = params.kind === "obsolete" ? obsoleteBody(params, context, checks) : params.kind === "lift" ? liftBody(params, context, checks) : recordBody(params, context, cwd, checks);
   if (!body.ok) return body;
   const value = body.value;
   if (Math.max(value.text?.length ?? 0, value.quote?.length ?? 0) > LESSON_TEXT_MAX) return fail(`a Lesson is at most ${LESSON_TEXT_MAX} characters.`);

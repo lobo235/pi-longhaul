@@ -201,7 +201,7 @@ test("kind obsolete marks a Lesson that stopped holding, on the command or error
     [{ kind: "obsolete", target: "L3" }, /obsolete needs `evidence`: the C<n> or E<n> that shows/],
     [{ kind: "obsolete", target: "L3", evidence: "u2" }, /^not remembered: obsolete needs `evidence`: the C<n> or E<n> that shows L3 no longer holds\. A rule the user withdrew is a lift \(target L3, quote\); one they replaced is their new rule, a correction with `supersedes: L3`\.$/],
   ] as const) assert.match((await exec(tool, params, ctx)).content[0].text, refusal, JSON.stringify(params));
-  assert.equal(emitted.length, 1);
+  assert.equal(sent(emitted).length, 1);
 });
 
 test("a lift that targets a Lesson marks that rule obsolete on the user's withdrawing words; the session's own corrections are untouched", async () => {
@@ -671,4 +671,45 @@ test("a superseding rule may carry a clause of the old rule in its own words; at
   assert.deepEqual(event.evidence.map((item) => item.id), ["u1"]);
   const onlyOld = await exec(tool, { kind: "correction", quote: "the inventory package stays stdlib only … but the tests may use pytest", supersedes: "L7", lesson: true }, ctx);
   assert.match(onlyOld.content[0].text, /^not remembered: a rule Lesson quotes the user/);
+});
+
+/** A listener that also says each Lesson's type, as pi-lessons-wiki does. */
+const typed = (pi: { events: { on: (channel: string, handler: (data: unknown) => unknown) => unknown } }, lessons: Record<string, { text: string; type: string }>) =>
+  pi.events.on("longhaul:lesson-text", (query) => { const asked = query as { id: string; text?: string; type?: string }; const hit = lessons[asked.id]; if (hit) Object.assign(asked, hit); });
+
+// Seen in use (2026-12-10): rules retired on a `make validate` run and on a `git commit`; the wiki refuses that, after
+// Longhaul had already answered "Lesson sent", so the contradicting rule stayed active and nobody knew.
+test("obsolete on a command is refused for a rule, which only the user retires; a gotcha, or a Lesson the listener does not know, still goes", async () => {
+  for (const [type, refused] of [["rule", true], ["gotcha", false], [undefined, false]] as const) {
+    const { tool, ctx, pi, emitted } = setup();
+    if (type) typed(pi, { L3: { text: "plain npm ci fails on this lock", type } });
+    const result = await exec(tool, { kind: "obsolete", target: "L3", evidence: "C2", text: "plain npm ci works again" }, ctx);
+    if (refused) assert.equal(result.content[0].text, "not remembered: L3 is a rule, and only the user retires a rule: a lift (target L3) quoting their words, the ones that withdraw it or the new rule of theirs that replaces it.");
+    assert.equal(sent(emitted).length, refused ? 0 : 1, String(type));
+  }
+});
+
+// Seen in use (2026-12-10): "no panics anywhere in this repo, cmd/ included" replaced "cmd/linkcheck may panic", but
+// withdraws nothing in so many words, so the lift was refused and the model retired the old rule on a commit instead.
+test("a lift that quotes a rule this session already sent is taken as the user's words replacing the old one", async () => {
+  const said = "no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1";
+  const branch = chain([userEntry("m1", said), assistantEntry("a1", "ok"),
+    customEntry("l1", "compaction-state.lesson", { v: 1, action: "supersede", type: "rule", text: said, quote: said, evidence: [{ id: "u1", kind: "user", text: said }], supersedes: "L5" })]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = await exec(tool, { kind: "lift", target: "L3", quote: "no panics anywhere in this repo, cmd/ included" }, ctx);
+  assert.match(result.content[0].text, /^Lesson sent: obsolete L3/);
+  assert.equal((sent(emitted)[0]?.evidence as Array<{ kind: string }>)[0].kind, "user");
+  const fresh = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok")]));
+  assert.match((await exec(fresh.tool, { kind: "lift", target: "L3", quote: "no panics anywhere in this repo, cmd/ included" }, fresh.ctx)).content[0].text, /^not remembered: a lift needs the user's words withdrawing a rule/);
+});
+
+// Seen in use (2026-12-10): the same superseding rule sent twice made two active rules, one of them already replaced.
+test("a superseding rule sent again is a repeat: the change that came after it is itself", async () => {
+  const said = "the inventory package stays stdlib only, but the tests may use pytest";
+  const branch = chain([userEntry("m1", said), assistantEntry("a1", "ok"),
+    customEntry("l1", "compaction-state.lesson", { v: 1, action: "supersede", type: "rule", text: said, quote: said, evidence: [{ id: "u1", kind: "user", text: said }], supersedes: "L5" })]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = await exec(tool, { kind: "correction", quote: said, supersedes: "L5", lesson: true }, ctx);
+  assert.match(result.content[0].text, /this repeats a Lesson this session already sent/);
+  assert.equal(sent(emitted).length, 0);
 });

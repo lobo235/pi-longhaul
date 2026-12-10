@@ -163,10 +163,11 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   const lookup = (id: string) => {
     const query: LessonTextQuery = { v: 1, id };
     pi.events.emit(LESSON_TEXT_CHANNEL, query);
-    return typeof query.text === "string" ? query.text : undefined;
+    return { text: typeof query.text === "string" ? query.text : undefined, type: typeof query.type === "string" ? query.type : undefined };
   };
+  const sentRules = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE && (entry.data as { type?: string }).type === "rule" ? [String((entry.data as { text?: string }).text ?? "")] : []));
   const confirmed = (target: string) => branch.some((entry) => entry.type === "message" && entry.message.role === "toolResult" && (entry.message as { details?: { rejection?: { code?: string; target?: string } } }).details?.rejection?.code === "lesson-drops" && (entry.message as { details?: { rejection?: { target?: string } } }).details?.rejection?.target === target);
-  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed });
+  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed, sentRules });
   if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target } } } : refused(body.error, "lesson");
   const repeat = repeatOf(branch, body.value);
   if (repeat) return refused(`this repeats a Lesson this session already sent ("${repeat.slice(0, 200)}"); it is kept once.`, "lesson-repeat");
