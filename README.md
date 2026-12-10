@@ -290,7 +290,9 @@ unless it is a guard or a limit; a guard too, when the message names it by its o
 it forbids, the name and the limit covering each other word for word, in a clause that says nothing else ("Forget the
 no-jargon rule I gave earlier" for "… with no jargon"; never "the never-deploy-by-hand rule", "the never-deploy rule
 on staging" or "For hotfixes, forget the never-deploy-on-Fridays rule" for "never deploy on Fridays", nor "the
-no-jargon rule" for "no jargon (or emoji)"). Any other word may scope the withdrawal, so the question decides. Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
+no-jargon rule" for "no jargon (or emoji)"), and with no scope word (`for`, `only`, `unless`, …) after it in its
+paragraph ("Forget the never-deploy-on-Fridays rule. Hotfixes only."). Any other word may scope the withdrawal, so the
+question decides. Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
 none. A guard (`never …`, `don’t …`) or a limit
 (`only …`, `unless …`, `after a review`) is never decided on shared words: it leaves only by that two-way question, by
 the user's words withdrawing it, or by a lift, so a model that

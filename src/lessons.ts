@@ -12,7 +12,7 @@ import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./creden
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
-import { liftNamesRule, stemsOf, withdrawsSomething, wordsOf as liftWordsOf } from "./store/lift-words.ts";
+import { JUDGED_CHARS, liftNamesRule, stemsOf, withdrawsSomething, wordsOf as liftWordsOf } from "./store/lift-words.ts";
 import { NAMED_RULE } from "./store/lift-vocabulary.ts";
 import { type Governing, headingsAbove, LIST_ITEM, sentenceAround, type Span } from "./widen.ts";
 import type { ToolContext } from "./tool-context.ts";
@@ -250,7 +250,7 @@ function partsAround(slice: string, oldRule: string): string[] {
  * lead whose words before the colon hold a "never" or a restriction.
  */
 /** A one-off: "for this change only", "this time", "just once" (not "just once a day", a rate). It governs nothing (round 15). */
-const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\b(?:for|on|in) this (?:page|file|service|branch|module|report) only\b|\b(?:change|touch|edit|modify|update|alter)\w*\s+(?:[\w'-]+\s+){0,3}?for this(?=[\s.!]*$)|\bthis (?:time(?! of)|once)\b|\bjust once(?!\s+(?:a|an|per|every)\b)/i;
+const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\b(?:for|on|in) this (?:page|file|service|branch|module|report) only\b|\b(?:change[sd]?|changing|touch(?:es|ed|ing)?|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|update[sd]?|updating|alter(?:s|ed|ing)?)\s+(?:[\w'-]+\s+){0,3}?for this(?=[\s.!]*$)|\bthis (?:time(?! of)|once)\b|\bjust once(?!\s+(?:a|an|per|every)\b)/i;
 const ONE_OFF_SCOPE = new RegExp(String.raw`(?:\bonly\s+)?(?:${ONE_OFF.source})(?:\s+only\b)?`, "gi");
 const GOVERNING: Governing = {
   governs: (sentence) => { const lead = opening(sentence); return !ONE_OFF.test(sentence) && (NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence)); },
@@ -438,7 +438,8 @@ const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part)
  * the negation joined to the word it forbids. A rule named on another word it shares ("the staging-deploy rule" for
  * "never deploy on Fridays to prod") is no such name (SEC-031), and a guard with two limits keeps the other.
  */
-function namesItsLimit(message: string, part: string): boolean {
+function namesItsLimit(whole: string, part: string): boolean {
+  const message = whole.slice(0, JUDGED_CHARS); // what lift-words judges a withdrawal on (SEC-055)
   const limits = [...part.matchAll(new RegExp(NEGATION.source, "gi"))];
   if (limits.length !== 1 || RESTRICTION.test(part)) return false;
   const limit = part.slice(limits[0].index!);
@@ -459,9 +460,13 @@ function namesItsLimit(message: string, part: string): boolean {
     const from = name.index! + at.index, to = name.index! + name[0].length;
     const nameText = message.slice(from, to);
     const clauseStart = Math.max(...[".", "!", "?", ";", "\n"].map((mark) => message.lastIndexOf(mark, from - 1))) + 1;
-    const clauseEnd = to + Math.max(0, message.slice(to).search(/[.!?;:\n]|$/));
+    const rest = message.slice(to);
+    const clauseEnd = to + rest.search(/[.!?;:\n]|$/);
     const said = namingWords(`${message.slice(clauseStart, from)} ${message.slice(to, clauseEnd)}`).filter((word) => !WITHDRAWING.test(word));
-    return !said.length && covers(namingWords(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
+    // Past its clause, to the end of the paragraph (a colon's list, an ellipsis, "Hotfixes only."), a scope word still
+    // scopes it; a reason does not ("…: engineers read these docs").
+    const paragraph = rest.slice(0, rest.search(/\n\s*\n|$/));
+    return !said.length && !namingWords(paragraph).some((word) => SCOPE_WORD.test(word)) && covers(namingWords(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
   });
 }
 /** Words that can name or scope a rule: lift-words' content words, any scope word, and a short word such as "EU". */
@@ -469,7 +474,9 @@ const SCOPE_WORD = /^(?:for|on|in|at|during|until|till|except|unless|if|when|whe
 const SMALL_WORD = new Set(["a", "an", "i", "me", "we", "us", "my", "it", "is", "to", "of", "by", "as", "so", "or", "no", "do", "be", "up", "ok", "oh"]);
 const WITHDRAWING = /^(?:drop|dropped|remove|removed|retire|retired|delete|deleted)$/;
 function namingWords(text: string): string[] {
-  return (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => SCOPE_WORD.test(word) || (word.length >= 3 ? liftWordsOf(word).length > 0 : !SMALL_WORD.has(word)));
+  // A short word in capitals names something ("US", "IT"), whatever it spells in lower case.
+  return (text.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => /^\p{Lu}{2}$/u.test(word) && word !== "OK").map((word) => word.toLowerCase())
+    .concat((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => SCOPE_WORD.test(word) || (word.length >= 3 ? liftWordsOf(word).length > 0 : !SMALL_WORD.has(word))));
 }
 /**
  * The user's words that put a word of a part that is no guard under a "no" or a "never" ("no panics" against "it may

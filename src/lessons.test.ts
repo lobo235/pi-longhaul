@@ -1410,6 +1410,11 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
     ["Q5", "Write in plain English with no jargon", "Forget the no-jargon rule, for tickets: tickets may use jargon.", "tickets may use jargon", "tickets may use jargon … Write in plain English with no jargon"],
     ["Q10", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule during the freeze. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
     ["EU", "Tag releases by hand; never deploy to EU on Fridays", "Forget the never-deploy-on-Fridays rule. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy to EU on Fridays"],
+    // SEC-052 residual: a scope after a colon list, an ellipsis, in the next sentence; a capital short word.
+    ["C4", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule:\n- hotfixes may go out any day\n- docs-only changes too\n\nTag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    ["E1", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule... for hotfixes, anyway. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    ["E3", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule. Hotfixes only.\n\nTag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    ["U2", "Tag releases by hand; never deploy to US on Fridays", "Forget the never-deploy-on-Fridays rule. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy to US on Fridays"],
     ["K14", "Write the docs in plain English with no jargon (or emoji) anywhere", "Forget the no-jargon rule: engineers read these docs. Keep plain English.", "engineers read these docs. Keep plain English", "engineers read these docs. Keep plain English … Write the docs in plain English with no jargon (or emoji) anywhere"],
   ] as const) {
     const left = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
@@ -1460,6 +1465,15 @@ test("a one-off sentence with a limit beside the quote is asked about once", asy
   // No limit of its own: left out without a question (round 15).
   const plain = stepper([userEntry("m1", "Every service gets a healthcheck. Also, for this change only, skip the README."), assistantEntry("a1", "ok")], {});
   assert.equal((await plain({ kind: "correction", quote: "Every service gets a healthcheck", lesson: true })).lesson?.text, "Every service gets a healthcheck");
+});
+
+// SEC-055: a long pasted message is judged in time; a withdrawal past lift-words' window is never seen anyway.
+test("a long message full of rule names is judged in time", async () => {
+  const message = `Forget the no-jargon rule for tickets. Keep plain English.\n\n${"x ".repeat(4500)}${"the no-jargon rule about tickets ".repeat(4000)}`;
+  const call = stepper([userEntry("m1", message), assistantEntry("a1", "ok")], { L7: { text: "Write in plain English with no jargon", type: "rule" } });
+  const started = Date.now();
+  await call({ kind: "correction", quote: "Keep plain English", supersedes: "L7", lesson: true });
+  assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
@@ -1626,6 +1640,9 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["F1 use the vault for this", "Keep secrets in Vault. Never commit .env files, use the vault for this.", "Keep secrets in Vault", /Never commit \.env files, use the vault for this$/],
     ["F3 we have Atlas for this", "Edit the models in Go. Never edit the schema by hand, we have Atlas for this.", "Edit the models in Go", /we have Atlas for this$/],
     ["F4 a template for this", "Attach the logs to the ticket. Don't paste raw logs, there's a template for this.", "Attach the logs to the ticket", /there's a template for this$/],
+    // SEC-053 residual: a noun that starts like a change verb is no change.
+    ["N1 changesets for this", "Bump the minor version for features. Never bump versions by hand, use changesets for this.", "Bump the minor version for features", /use changesets for this$/],
+    ["N2 the changelog for this", "Describe every fix in the PR. Never skip the changelog for this.", "Describe every fix in the PR", /Never skip the changelog for this$/],
     ["N3c this time of night", "Deploy whenever CI is green. Never at this time of night, though.", "Deploy whenever CI is green", /this time of night, though$/],
     ["C5 an ordered item right under the bullets", "Never do these on prod:\n- run migrations by hand\n1. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
