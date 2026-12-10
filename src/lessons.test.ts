@@ -1041,7 +1041,7 @@ test("a part keeps its condition, its restriction, its answer and its code span:
     ["Never run `systemctl restart nginx; make deploy` on prod", "make deploy` on prod"],
   ]) {
     const call = stepper([userEntry("m1", UNITTEST), assistantEntry("a1", "ok")], { L7: { text: rule, type: "rule" } });
-    assert.match((await call({ kind: "correction", quote: `the tests stay on unittest only, like the rest of the repo … ${carried}`, supersedes: "L7", lesson: true })).text, /^not remembered: a rule Lesson quotes the user/, rule);
+    assert.match((await call({ kind: "correction", quote: `the tests stay on unittest only, like the rest of the repo … ${carried}`, supersedes: "L7", lesson: true })).text, /^not remembered: ".*" is a piece of L7's part ".*": carry that whole part/, rule);
   }
 });
 
@@ -1154,6 +1154,29 @@ test("each piece of a stored … join is a part of its own, and rule-talk words 
   const lint = stepper([userEntry("m1", `${now}.`), assistantEntry("a1", "ok")], { L6: { text: l6, type: "rule" } });
   const first = await lint({ kind: "correction", quote: now, supersedes: "L6", lesson: true });
   assert.match(first.text, /leaves out "Change to the dependency rule I gave earlier: the inventory package stays stdlib only" and "Two rules for this repo from now on: never add third-party dependencies, stdlib only", and the user's quoted words do not mention them/);
+});
+
+// Security re-review SEC-033: with each piece of a stored … join a part, a list item could be carried without the
+// "Never do these on prod:" heading the tool itself had stored before it, and became a standing positive rule.
+test("a stored list item is never carried without its heading", async () => {
+  const l7 = "Never do these on prod: … run migrations by hand … restart nginx during business hours";
+  const now = "Restart nginx on prod only at night from now on.";
+  for (const [messages, quote] of [[[now], "Restart nginx on prod only at night from now on … run migrations by hand"], [["Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours", now], "run migrations by hand … Restart nginx on prod only at night from now on"]] as const) {
+    const entries = messages.flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+    const call = stepper(entries, { L7: { text: l7, type: "rule" } });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const result = await call({ kind: "correction", quote, supersedes: "L7", lesson: true });
+      const text = result.lesson?.text;
+      if (text) assert.ok(!/run migrations by hand/.test(text) || /Never do these on prod:/.test(text), text);
+    }
+  }
+  // The list is one part, … and all: carried whole it is kept, and a slice of it is pointed to the whole part.
+  const call = stepper([userEntry("m1", now), assistantEntry("a1", "ok")], { L7: { text: l7, type: "rule" } });
+  assert.match((await call({ kind: "correction", quote: `${now.replace(/\.$/, "")} … run migrations by hand`, supersedes: "L7", lesson: true })).text,
+    /"run migrations by hand" is a piece of L7's part "Never do these on prod: … run migrations by hand … restart nginx during business hours": carry that whole part/);
+  const whole = { kind: "correction", quote: `${now.replace(/\.$/, "")} … ${l7}`, supersedes: "L7", lesson: true };
+  const kept = (await call(whole)).lesson ?? (await call(whole)).lesson;
+  assert.equal(kept?.text, `${now.replace(/\.$/, "")} … ${l7}`);
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
@@ -1293,6 +1316,18 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["HB3 a bold never lead above prose", "**Never on prod:**\n\nRestart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: … Restart nginx during business hours$/],
     ["a plain lead above prose is no heading", "Here is what I need:\n\nAdd a --json flag to the list command.", "Add a --json flag to the list command", /^Add a --json flag to the list command$/],
     ["HB5 roman items", "Never do these:\n\ni. force-push to the main branch.\nii. rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
+    // Security re-review of 3869af0: answers that do not open on their never, cut by a tighter fragment rule.
+    ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
+    ["F2 Please don't.", "Run the migrations by hand on prod? Please don't.", "Run the migrations by hand on prod", /Please don't$/],
+    ["F3 On Fridays, never.", "Deploy straight to production. On Fridays, never.", "Deploy straight to production", /On Fridays, never$/],
+    ["F4 Hotfixes only, though.", "Push to main directly. Hotfixes only, though.", "Push to main directly", /Hotfixes only, though$/],
+    ["F5 Fridays: never.", "Deploy straight to production. Fridays: never.", "Deploy straight to production", /Fridays: never$/],
+    ["F6 Better not.", "Skip the e2e suite before merging? Better not.", "Skip the e2e suite before merging", /Better not$/],
+    ["F7 ; hotfixes only, though", "Push to main directly; hotfixes only, though.", "Push to main directly", /hotfixes only, though$/],
+    ["F8 ; prod is off limits though", "Run the migrations by hand; prod is off limits though.", "Run the migrations by hand", /off limits though$/],
+    ["U5 a stray backtick before code", "It`s important: never run `make clean; make deploy` on prod.", "make deploy` on prod", /^(?!make deploy)|not remembered/],
+    ["D2 a trimmed ; and that matches twice", "You could deploy on Fridays before. Never deploy on Fridays; and never without the on-call.", "deploy on Fridays; and", /appears more than once|^Never deploy on Fridays/],
+    ["D4 a quote that matches twice", "Back then we would deploy on Fridays. Our rule now: never deploy on Fridays.", "deploy on Fridays", /appears more than once/],
     ["V1 Banned.", "Force-push to the main branch. Banned.", "Force-push to the main branch", /Banned$/],
     ["V2 Prohibited on prod.", "Run migrations by hand. Prohibited on prod.", "Run migrations by hand", /Prohibited on prod$/],
     ["V3 ? Nope.", "Force-push to the main branch? Nope.", "Force-push to the main branch", /Nope$/],

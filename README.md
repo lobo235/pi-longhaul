@@ -268,7 +268,8 @@ without `lesson: true` is answered with how to make it a Lesson, if it binds lat
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
 A part is a sentence of the old rule, a `;`-separated piece of it, one side of `, but` or `, and`, or one piece of
-a stored `…` join; a part that opens with a
+a stored `…` join, except that a stored list heading (`Never do these on prod: … a … b`) keeps every item after it, so
+an item is never carried without its heading; a piece of a part is refused, named with the whole part to carry; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
 when the new rule holds it as whole words, so nothing is dropped unnamed. A part is dropped only on the words the
@@ -299,11 +300,13 @@ listener that does not answer turns these checks off.
 Any rule's quote, new or superseding, is stored as the user's whole sentences, so a `never`, an `only` or a list's
 heading in the forms below cannot be left out by quoting around it: each piece becomes its sentence, with the sentences
 next to it that govern it, the lead of an inline list it continues, and the headings of the list it is an item of (a
-piece's dangling `; and` is the model's cut and is dropped first). A
+piece's dangling `; and` is the model's cut and is dropped first; a piece found twice in its message is refused,
+since where it stands decides what governs it). A
 sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobody`, `rather than` …) or a condition
 (`only`, `unless`, `except`, `if`, `when`, `until`, `after`, `before` …), or is a fragment: a word or two and a
-`never` or a restriction it opens on (`Never.`, `Not on Fridays.`, `Just for hotfixes.`, `Banned.`, `Nope.`), or up
-to three words ending in `only`, `excepted` or `excluded` (`Hotfixes and docs only.`, `Release branches excepted.`). One before it governs it when it
+`never` or an `only` (`Never.`, `Absolutely not.`, `Fridays: never.`, `Hotfixes only, though.`, `Banned.`) or a
+condition it opens on (`Before a review.`), or up to three words ending in `only`, `excepted` or `excluded`
+(`Hotfixes and docs only.`, `Release branches excepted.`); `lint before you commit` is an instruction of its own. One before it governs it when it
 is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
 (`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
 sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
@@ -313,7 +316,8 @@ indented line under an item is that item's wrap. Above a paragraph of prose, the
 its heading when it ends in `:` and holds a `never` or a restriction (`**Never on prod:**`). A heading is the rule's
 text, never its evidence. Pieces of one
 message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?` (not after `e.g.`, `etc.`,
-`esp.` or a single letter), at a `;` outside quotes, parentheses and backticks (the clause after it is governed by the
+`esp.` or a single letter), at a `;` outside quotes, parentheses and backticks paired on its line (a backtick between
+two letters is an apostrophe) (the clause after it is governed by the
 same walks: "Never on prod: a; b" and "a; or b" keep their `never`), and at a line break before a list item (`-`, `*`,
 `–`, `1.`, `(1)`, `a)`, `A.`, `ii.` …), a heading or a blank line, or after a line that ends one; inside a paragraph a line
 break is a wrap.

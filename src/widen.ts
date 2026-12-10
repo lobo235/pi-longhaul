@@ -45,14 +45,11 @@ const LEAD_COLON = /:(?=\s|$)/;
  */
 function breaksIn(text: string): Array<{ end: number; next: number }> {
   const breaks: Array<{ end: number; next: number }> = [];
-  let code = false, straight = false, curly = 0, parens = 0;
+  // Paired spans on one line are the quoted text's: a stray backtick typed for an apostrophe flips nothing (SEC-034).
+  const shielded = text.replace(/(?<=\p{L})`(?=\p{L})/gu, "'").replace(/`[^`\n]*`|"[^"\n]*"|“[^”\n]*”|\([^()\n]*\)/g, (span) => " ".repeat(span.length));
   for (let at = 0; at < text.length; at++) {
     const char = text[at];
-    if (char === "`") code = !code;
-    else if (!code && char === '"') straight = !straight;
-    else if (!code && (char === "“" || char === "”")) curly = Math.max(0, curly + (char === "“" ? 1 : -1));
-    else if (!code && (char === "(" || char === ")")) parens = Math.max(0, parens + (char === "(" ? 1 : -1));
-    if (char === ";" && !code && !straight && !curly && !parens) {
+    if (shielded[at] === ";") {
       let next = at + 1;
       while (next < text.length && /\s/.test(text[next]) && text[next] !== "\n") next++;
       breaks.push({ end: at + 1, next });
