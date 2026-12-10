@@ -193,7 +193,7 @@ function gotchaProblem(text: string, failure: LessonEvidence, fix: LessonEvidenc
   if (SHELL_SLIP.test(text)) return "a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
   if (/\b(?:write|edit) tool\b/i.test(text)) return "a slip with the agent's own tools (a file the write tool left without a final newline) holds in every repository: say only what the repository's check needs, or no Lesson.";
   // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
-  const recordsOnly = fix.text.split(/&&|\|\||[;\n]/).map((part) => part.trim()).filter(Boolean).every((part) => /^(?:cd\s|git\s+(?:-C\s+\S+\s+)?(?:add|commit)\b)/.test(part));
+  const recordsOnly = fix.text.split(/&&|\|\||[;\n]/).map((part) => part.trim()).filter(Boolean).every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
   if (recordsOnly && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
   const commands = [fix.text, ...commandsIn(text)];
@@ -288,13 +288,19 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
   const quoted = parts.map((part) => part.text).join(" … ");
   const mine = parts.filter((part) => part.ordinal);
+  // Round 9: the old rule re-quoted from the user's own earlier message is carried too, whoever's words it was once.
+  const bare = (text: string) => text.toLowerCase().replace(/[.!]+$/, "").trim();
+  const repeats = (part: QuotedPart) => oldRule !== undefined && oldRule.toLowerCase().includes(bare(part.text));
+  const fresh = mine.filter((part) => !repeats(part));
+  if (oldRule && !fresh.length) return fail(`your quote only repeats ${supersedes}: quote the user's words that change it, or there is nothing to supersede.`);
   // A word the user's own message mentions, they addressed: kept, changed or withdrawn, it is theirs (round 5).
-  const addressed = new Set(mine.flatMap((part) => [...meaningWords(userWords(context, part.ordinal!) ?? part.text)]));
-  const mineWords = meaningWords(mine.map((part) => part.text).join(" "));
-  const spokenOf = (part: string) => [...meaningWords(part)].filter((word) => mineWords.has(word));
-  // Round 8: the user changed the review line's format and the model carried the old format back in beside it. A part
-  // the quoted words speak about (two words or more) is theirs to decide; a negated part is always safe to carry.
-  const spoken = parts.filter((part) => !part.ordinal && !NEGATION.test(part.text) && spokenOf(part.text).length >= 2).map((part) => oldClauses.find((clause) => sameClause(clause, part.text))!);
+  const addressed = new Set(fresh.flatMap((part) => [...meaningWords(userWords(context, part.ordinal!) ?? part.text)]));
+  const freshWords = meaningWords(fresh.map((part) => part.text).join(" "));
+  const spokenOf = (part: string) => [...meaningWords(part)].filter((word) => freshWords.has(word));
+  // Rounds 8 and 9: the old format, the old "no jargon", carried back in beside the user's words that changed it. A part
+  // their new words speak about (two words or more; one incidental "test" is not their say) is theirs to decide.
+  const spoken = parts.filter((part) => (!part.ordinal || repeats(part)) && spokenOf(part.text).length >= 2)
+    .map((part) => oldClauses.find((clause) => clause.toLowerCase().includes(bare(part.text))) ?? part.text);
   if (spoken.length) {
     const [it, are] = spoken.length > 1 ? ["them", "are parts"] : ["it", "is a part"];
     const words = [...new Set(spoken.flatMap(spokenOf))].slice(0, 6).join(", ");

@@ -770,6 +770,8 @@ test("a machine change shown in the gotcha's text is named as the text's, not th
 test("a gotcha whose fix only records the work, or that is about the agent's own tools, is refused with the way out (table)", async () => {
   const cases: Array<[string, string, string, RegExp | undefined]> = [
     ["a commit as the fix", 'git add -A && git commit -m "cmd/linkcheck: add -stats"', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
+    // Round 9: git configured on the command line.
+    ["a commit with -c options as the fix", 'cd "$PWD" && git add compose/uptime.yml && git -c user.name=agent -c user.email=a@example.invalid commit -m "add uptime"', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["a commit after the fix", 'make lint && git commit -am "lint"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
     ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
   ];
@@ -884,4 +886,26 @@ test("sudo in a gotcha's prose is caught when a command follows it; a rule the l
   const started = performance.now();
   await call({ kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true });
   assert.ok(performance.now() - started < 1000);
+});
+
+// Round 9 (2026-12-10): "write in plain US English with no jargon … engineers read this handbook, jargon is fine" went
+// out, the old rule re-quoted from the user's own earlier message beside the words that changed it.
+test("a quote part that repeats the old rule is carried, whoever's message it came from: one the new words speak about is refused", async () => {
+  const old = "write in plain US English with no jargon";
+  const now = "engineers read this handbook, jargon is fine. Keep plain US English";
+  const call = stepper([userEntry("m1", `${old}, please`), assistantEntry("a1", "ok"), userEntry("m2", now), assistantEntry("a2", "ok")], { L4: { text: old, type: "rule" } });
+  assert.match((await call({ kind: "correction", quote: `${old} … ${now}`, supersedes: "L4", lesson: true })).text, /^not remembered: "write in plain US English with no jargon" is a part of L4 the user's words speak about/);
+  const sent = await call({ kind: "correction", quote: now, supersedes: "L4", lesson: true });
+  assert.match(sent.text, /Lesson sent: rule superseding L4/);
+  assert.equal(sent.lesson?.text, now);
+});
+
+test("a supersede must hold words of the user's that change the old rule: re-quoting the rule's own source, or its text, is refused", async () => {
+  const old = "the inventory package stays stdlib only, but the tests may use pytest";
+  const call = stepper([userEntry("m1", old), assistantEntry("a1", "ok"), userEntry("m2", "please also add a --json flag to the list command")], { L7: { text: old, type: "rule" } });
+  for (const quote of ["the inventory package stays stdlib only", old]) {
+    const result = await call({ kind: "correction", quote, supersedes: "L7", lesson: true });
+    assert.match(result.text, /^not remembered: your quote only repeats L7: quote the user's words that change it, or there is nothing to supersede\.$/, quote);
+    assert.equal(result.lesson, undefined);
+  }
 });

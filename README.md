@@ -271,8 +271,10 @@ the quote's. A part counts as kept only when the new rule holds it word for word
 part the user's words never mention still holds: the refusal says to join it to the quote with `…`, in its own words,
 as long as one part of the quote is still the user's (only a rule's parts are carried, never a gotcha's). A part
 their words speak about, they may have changed or withdrawn: once a refusal named it, leaving it out drops it; a guard
-(`never …`) counts as spoken about only on two shared words. Carrying a part the user's quoted words speak about (two
-words or more) is refused unless it is a guard: their words decide it. A listener that does not answer turns these
+(`never …`) counts as spoken about only on two shared words. A quote part that repeats the old rule word for word is
+carried, even when it is quoted from the user's own earlier message, and the quote must hold some words of the
+user's that change the rule. Carrying a part the user's new words speak about (two words or more) is refused: their
+words decide it. A listener that does not answer turns these
 checks off. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
 retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
 `supersedes` it. A refused lift or

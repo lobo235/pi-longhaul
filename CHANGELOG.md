@@ -36,8 +36,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
   `;`-separated piece, a side of `, but`) without naming it first. A part the user's words never mention must be
   joined back with `…`, in its own words; one they speak about is dropped once a refusal named it. A part is never
   split at a comma, a colon or a dash, so a carried part keeps its `never` and its condition, and a part the user's
-  quoted words speak about is not carried unless it is a guard. `quote` stays the user's words alone. A listener
-  that does not answer turns the check off.
+  new words speak about is not carried, nor is the old rule re-quoted from the user's earlier message beside the
+  words that changed it ("no jargon … jargon is fine"). A supersede that only repeats the old rule is refused.
+  `quote` stays the user's words alone. A listener that does not answer turns the check off.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
