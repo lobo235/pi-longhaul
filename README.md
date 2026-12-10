@@ -237,7 +237,7 @@ sessions. Without such a listener, turning Lessons on achieves nothing.
 | `correction` + `lesson: true` | a rule | the quote, verified against your message |
 | `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked, which must not change the machine outside the repository |
 | `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
-| `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws something |
+| `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws each part of it |
 
 Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command that ran last) and `last error` (the error
 the command that failed last hit) work too; they name a record, which is then checked the same way. An id followed
@@ -265,7 +265,7 @@ already sent is refused as a repeat, unless a change to a Lesson came after it. 
 without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
-A part is a sentence of the old rule, a `;`-separated piece of it, or one side of `, but`; a part that opens with a
+A part is a sentence of the old rule, a `;`-separated piece of it, or one side of `, but` or `, and`; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
 when the new rule holds it as whole words, so nothing is dropped unnamed. A part is dropped only on the words the
@@ -275,34 +275,48 @@ and the refusal says to join it to the quote with `…`, in its own words, as lo
 user's (only a rule's parts are carried, never a gotcha's). A part they speak about, the user may have changed or
 withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
 Left out, it is dropped; carried, it is kept, unless the quoted words restate it (two shared words and most of its
-own): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. A guard
-(`never …`, `don’t …`) is never decided that way: it leaves only by that two-way question or a lift, so a model that
+own): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. So is a part
+the user's message withdraws by name ("forget the pytest allowance"). A guard (`never …`, `don’t …`) or a limit
+(`only …`, `unless …`, `after a review`) is never decided on shared words: it leaves only by that two-way question, by
+the user's words withdrawing it, or by a lift, so a model that
 answers it wrongly keeps a guard beside words that contradict it ("no jargon" beside "jargon is fine"), the failure
 chosen over dropping a guard the user never withdrew. A guard counts as spoken about only on two shared words, or its
-one; a hyphenated word counts once, as itself (`thousands-separator`). A piece of the quote that is a slice of the old
-rule, even from the user's own earlier message, is a carry: it becomes the old rule's whole parts it overlaps, in their
-words, so "deploy on Fridays without the on-call" from the user's story keeps the old rule's "Never". The quote must
+one; a hyphenated word counts once however either side spelled it (`force-push`, `force push`). A piece of the quote
+that is a slice of the old rule, even from the user's own earlier message, is a carry: it becomes the old rule's whole
+parts it overlaps, in their words, so "deploy on Fridays without the on-call" from the user's story keeps the old
+rule's "Never". Unless the user's sentence around the slice adds a `never` or a limit those parts lack ("Never push to
+main directly for hotfixes anymore" against "Push to main directly for hotfixes"): then it is their new words. The quote must
 hold words of the user's that change the rule, and only those are its `quote` and evidence. A part counts as kept only
-inside one piece of the quote, never across a `…`, and a part a refusal said still holds earns no drop later. A
+inside one sentence or part of one piece of the quote, never across a `…`, and a part a refusal said still holds
+earns no drop later. A
 listener that does not answer turns these checks off.
 
 Any rule's quote, new or superseding, is stored as the user's whole sentences, so a `never`, an `only` or a list's
-heading cannot be left out by quoting around it: each piece becomes its sentence, or its `;` clause, with the
-sentences next to it that govern it, and the headings of the list it is an item of. A sentence after it governs it
-when it opens with a `never` (`not`, `stop`, `nobody`, `rather than` …) or a condition (`only`, `unless`, `except`,
-`if`, `when`, `until`, `after`, `before` …), or is a fragment of one word and a `never` or a restriction (`Never.`,
-`Not on Fridays.`, `Only for hotfixes.`); one before it governs it when it is such a fragment (`Only on staging.`) or
-a lead-in that ends in `:`. A heading is the last sentence of the line above the list, without its markdown marks
-(`Never do these: … force-push to the main branch`), and a parent item of a nested list; it is the rule's text, never
-its evidence. Pieces of one message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?`
-(not after `e.g.`, `etc.` or a single letter), at a `;` outside backticks, and at a line break before a list item, a
-heading or a blank line or after a line that ends one; inside a paragraph a line break is a wrap. Refused: a sentence
-longer than a Lesson, and an item more than 20,000 characters below its heading. Out of reach, because this reads
-words, not meaning: a narrative sentence of the user's that carries a rule's words is stored as the rule ("force-push
-to the main branch, except for release tags, is what Bob did. Never again"), and a model that frames a kept part with
-words of its own choosing ("You don't need to … run the e2e suite"). The listener's own check sees what it stores. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
+heading in the forms below cannot be left out by quoting around it: each piece becomes its sentence, with the sentences
+next to it that govern it, the lead of an inline list it continues, and the headings of the list it is an item of. A
+sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobody`, `rather than` …) or a condition
+(`only`, `unless`, `except`, `if`, `when`, `until`, `after`, `before` …), or is a fragment: a word or two and a
+`never` or a restriction (`Never.`, `Not on Fridays.`, `Just for hotfixes.`), or a few words ending in `only`,
+`excepted` or `excluded` (`Hotfixes and docs only.`, `Release branches excepted.`). One before it governs it when it
+is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
+(`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
+sentence above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any of the
+following on prod: run the migrations by hand. Restart nginx."). A list's heading is the paragraph above it (and up
+to two more above that, until one ends in `:`), without its markdown marks, and each parent item of a nested list; an
+indented line under an item is that item's wrap. A heading is the rule's text, never its evidence. Pieces of one
+message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?` (not after `e.g.`, `etc.`,
+`esp.` or a single letter), and at a line break before a list item (`-`, `*`, `–`, `1.`, `(1)`, `a)` …), a heading or
+a blank line, or after a line that ends one; inside a paragraph a line break is a wrap, and a `;` never ends one.
+Refused: a sentence longer than a Lesson, a governing sentence or inline lead that runs more than 2,000 characters past
+the quote, an item more than 20,000 characters below its heading, and a stored text over 2,000 characters. Out of
+reach, because this reads words, not meaning: a governing sentence in a phrasing not listed here, a narrative sentence
+of the user's that carries a rule's words, which is stored as the rule ("force-push to the main branch, except for
+release tags, is what Bob did. Never again"), and a model that frames a kept part with words of its own choosing ("You
+don't need to … run the e2e suite"). The listener's own check sees what it stores. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
 retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
-`supersedes` it. One statement of the user's that replaces two rules supersedes each, so the listener keeps two
+`supersedes` it. A lift retires the whole rule, so when the listener gives its words, each part must be one the user's
+message withdraws; otherwise the lift is refused and points to a correction that `supersedes` it, joining what still
+holds. One statement of the user's that replaces two rules supersedes each, so the listener keeps two
 copies of it until it folds identical rules. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the

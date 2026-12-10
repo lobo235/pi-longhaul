@@ -1,43 +1,54 @@
 /**
  * Where a quote of the user's sits in their message, widened to what governs it: the whole sentence, the sentences
- * right after it that govern it ("Never.", "Only for hotfixes."), and the headings of the list it is an item of. A
- * rule's quote is stored as these spans, so a "never" or an "only" can no longer be left out by quoting around it
- * (security re-reviews SEC-014, SEC-023, SEC-024, 2026-12-10). Pure string work over a bounded reach of the message.
+ * next to it that govern it ("Never.", "Hotfixes and docs only.", "Or restart nginx."), an inline list's lead ("Never
+ * do these on prod: …"), and the heading of the list it is an item of. A rule's quote is stored as these spans, so a
+ * "never" or an "only" cannot be left out by quoting around it (security re-reviews SEC-014, SEC-023, SEC-024,
+ * 2026-12-10). Pure string work over a bounded reach of the message, linear in it (SEC-029).
  */
 
 export type Span = { start: number; end: number };
+
+/** What decides whether a neighbouring sentence belongs to a quoted one (lessons.ts supplies the words). */
+export type Governing = {
+  /** A sentence right after the quoted one that governs it ("Never.", "Except on Fridays."). */
+  governs: (sentence: string) => boolean;
+  /** A sentence right before the quoted one that governs it ("Only on staging.", "Never on prod:"). */
+  leadsIn: (sentence: string) => boolean;
+  /** A quoted sentence that leans on the one before it ("Or restart nginx.", "Unless it is a hotfix, …"). */
+  follows: (sentence: string) => boolean;
+  /** Whether the words before an inline list's colon limit what follows it ("Never do these on prod"). */
+  limits: (lead: string) => boolean;
+};
 
 /** How far the widening reads either side: no sentence it could keep is longer than a Lesson. */
 export const REACH = 2000;
 /** How far above an item its list's heading may be. */
 export const HEADING_REACH = 20_000;
+/** How many paragraphs above a list its heading takes, up to the first that ends in ":". */
+const HEADING_PARAGRAPHS = 3;
 
-export const LIST_ITEM = /^\s*(?:[-*•+]|\d+[.)])\s/;
-// After an abbreviation's period ("e.g.", "U.S.", "etc.") a sentence goes on: a missed end widens, a false one cuts.
-const ABBREVIATION = /^(?:(?:\p{L}\.)*\p{L}|etc|vs|cf|al|approx|ca)$/iu;
+const MARKER = String.raw`(?:[-*•+–—◦▪]|\d+[.)]|\(\d+\)|\(?[A-Za-z]\))`;
+export const LIST_ITEM = new RegExp(String.raw`^\s*${MARKER}\s`);
+// After an abbreviation's period ("e.g.", "U.S.", "esp.") a sentence goes on: a missed end widens, a false one cuts.
+const ABBREVIATION = /^(?:(?:\p{L}\.)*\p{L}|etc|vs|cf|al|approx|ca|esp|incl|excl|viz|resp)$/iu;
 const PUNCTUATION = /[.!?](?=\s+[\p{Lu}\d"“'`(])/uy;
-const HARD_LINE = /\s*(?:$|\n|[-*•+]\s|\d+[.)]\s|#)/y;
+/** A line that starts a new sentence whatever came before it: blank, a list item or a heading. */
+const HARD_LINE = new RegExp(String.raw`[ \t]*(?:$|\r?\n|${MARKER}\s|#)`, "y");
+/** A colon that ends an inline list's lead ("on prod: run …"), not one in a URL or a time. */
+const LEAD_COLON = /:(?=\s)/;
 
-/** Where each sentence or `;` clause of `text` ends (after its punctuation) and the next begins. */
+/** Where each sentence of `text` ends (after its punctuation) and the next begins. */
 function breaksIn(text: string): Array<{ end: number; next: number }> {
   const breaks: Array<{ end: number; next: number }> = [];
-  let code = false;
   for (let at = 0; at < text.length; at++) {
     const char = text[at];
-    if (char === "`") code = !code;
-    if (char === ";" && !code) {
-      // A ; ends a clause as it ends a rule's part; what governs across it is taken back by sentenceAround.
-      let next = at + 1;
-      while (next < text.length && text[next] === " ") next++;
-      breaks.push({ end: at + 1, next });
-      continue;
-    }
     if (char === "\n") {
-      // A line break ends a sentence before a list item, a heading or a blank line, and after a line that ends one;
-      // inside a paragraph it is a wrap.
+      // A line break ends a sentence before a list item, a heading or a blank line, after a line that ends one, and
+      // after an item unless the next line is indented (its wrap); inside a paragraph it is a wrap.
       const lineBefore = text.slice(text.lastIndexOf("\n", at - 1) + 1, at).trimEnd();
       HARD_LINE.lastIndex = at + 1;
-      if (!lineBefore || /[.!?:]$/.test(lineBefore) || /^\s*#/.test(lineBefore) || LIST_ITEM.test(`${lineBefore} `) || HARD_LINE.test(text)) breaks.push({ end: at, next: at + 1 });
+      const itemEnds = LIST_ITEM.test(`${lineBefore} `) && !/^[ \t]+\S/.test(text.slice(at + 1, at + 64));
+      if (!lineBefore || /[.!?:]$/.test(lineBefore) || /^\s*#/.test(lineBefore) || HARD_LINE.test(text) || itemEnds) breaks.push({ end: at, next: at + 1 });
       continue;
     }
     if (char !== "." && char !== "!" && char !== "?") continue;
@@ -53,60 +64,106 @@ function breaksIn(text: string): Array<{ end: number; next: number }> {
 }
 
 /**
- * The sentence or `;` clause holding `start`..`end`, widened over what governs it: each following one `governs`
- * accepts ("Force-push to the main branch? Never.", "; except for hotfixes"), and each preceding one `leadsIn` accepts
- * ("Only on staging. Run the migrations by hand."), never across into a list item. Undefined when it runs past the
- * reach: it is longer than any Lesson.
+ * The sentence holding `start`..`end`, widened over what governs it: each following sentence `governs` accepts, each
+ * preceding one `leadsIn` accepts or the sentence before it `follows`, and the lead of an inline list it continues
+ * ("Never do any of these on prod: run the migrations by hand. Restart nginx."), never across a list item or a blank
+ * line. Undefined when it, or a neighbour it needs, runs past the reach: no Lesson is that long.
  */
-export function sentenceAround(message: string, start: number, end: number, governs: (sentence: string) => boolean, leadsIn: (sentence: string) => boolean): Span | undefined {
+export function sentenceAround(message: string, start: number, end: number, rules: Governing): Span | undefined {
   const from = Math.max(0, start - REACH), to = Math.min(message.length, end + REACH);
   const breaks = breaksIn(message.slice(from, to)).map((item) => ({ end: item.end + from, next: item.next + from }));
-  const item = (at: number) => LIST_ITEM.test(message.slice(message.lastIndexOf("\n", at - 1) + 1, at + 16)) && /^\s*$/.test(message.slice(message.lastIndexOf("\n", at - 1) + 1, at).replace(LIST_ITEM, ""));
+  const newlines: number[] = [];
+  for (let at = message.indexOf("\n", from); at >= 0 && at < to; at = message.indexOf("\n", at + 1)) newlines.push(at);
+  const lineStart = (at: number) => {
+    let low = 0, high = newlines.length;
+    while (low < high) { const mid = (low + high) >> 1; if (newlines[mid] < at) low = mid + 1; else high = mid; }
+    return low ? newlines[low - 1] + 1 : from;
+  };
+  const item = (at: number) => { const line = lineStart(at); return LIST_ITEM.test(message.slice(line, at + 16)) && !message.slice(line, at).replace(LIST_ITEM, "").trim(); };
+  const sentenceStart = (index: number) => (index > 0 ? breaks[index - 1].next : from === 0 ? 0 : -1); // of the sentence ending at breaks[index]
+  const paragraphEnds = (index: number) => /\n\s*\n/.test(message.slice(breaks[index].end, breaks[index].next + 1)) || item(breaks[index].next);
+
   let before = breaks.map((item) => item.next <= start).lastIndexOf(true);
   if (before < 0 && from > 0) return undefined;
   let first = before < 0 ? 0 : breaks[before].next;
-  for (; before >= 0 && !item(first); before--) {
-    const leadStart = before > 0 ? breaks[before - 1].next : from === 0 ? 0 : -1;
-    if (leadStart < 0 || item(leadStart) || !leadsIn(message.slice(leadStart, breaks[before].end))) break;
+  const firstText = () => message.slice(first, before + 1 < breaks.length ? breaks[before + 1].end : to);
+  for (; before >= 0 && !item(first) && !paragraphEnds(before); before--) {
+    const leadStart = sentenceStart(before);
+    const lead = message.slice(Math.max(leadStart, from), breaks[before].end);
+    if (!rules.follows(firstText()) && !rules.leadsIn(lead)) break;
+    if (leadStart < 0) return undefined; // the sentence it needs starts out of reach
+    if (item(leadStart)) break;
     first = leadStart;
   }
+  // An inline list's lead: a sentence above, in this paragraph, whose words before its colon limit what follows.
+  if (!LEAD_COLON.test(firstText())) {
+    for (let index = before; index >= 0 && !item(breaks[index].next) && !paragraphEnds(index); index--) {
+      const leadStart = sentenceStart(index);
+      const lead = message.slice(Math.max(leadStart, from), breaks[index].end);
+      const colon = LEAD_COLON.exec(lead);
+      if (!colon) { if (leadStart < 0) break; continue; }
+      if (leadStart < 0) return undefined; // its words before the colon are out of reach
+      if (rules.limits(lead.slice(0, colon.index))) first = leadStart;
+      break;
+    }
+  }
+
   let after = breaks.findIndex((item) => item.end >= end);
   if (after < 0) return to === message.length ? { start: first, end: message.length } : undefined;
   let stop = breaks[after].end;
-  for (; after < breaks.length; after++) {
-    const next = breaks[after].next, nextEnd = after + 1 < breaks.length ? breaks[after + 1].end : to === message.length ? message.length : -1;
-    if (nextEnd < 0 || item(next) || !governs(message.slice(next, nextEnd))) break;
+  for (; after < breaks.length && !item(breaks[after].next) && !paragraphEnds(after); after++) {
+    const next = breaks[after].next, cut = after + 1 >= breaks.length && to < message.length;
+    const nextEnd = after + 1 < breaks.length ? breaks[after + 1].end : to;
+    if (!rules.governs(message.slice(next, nextEnd))) break;
+    if (cut) return undefined; // the sentence that governs it ends out of reach
     stop = nextEnd;
   }
   return { start: first, end: stop };
 }
 
 /**
- * The headings above the list item that holds `start`, outermost first: the nearest line that is not an item (its
- * last sentence, without markdown marks) and each less-indented item between. Empty when the line is no item;
- * undefined when the heading is beyond the reach.
+ * The headings above the list item that holds `start`, outermost first: each less-indented item above it, and the
+ * paragraph above the list (with up to two more above that, until one ends in ":"), without markdown marks. Text
+ * right under an item is that item's wrap, not a heading. Empty when the line is no item; undefined when the heading
+ * is beyond the reach.
  */
 export function headingsAbove(message: string, start: number): Span[] | undefined {
-  const lineStart = message.lastIndexOf("\n", start - 1) + 1;
-  const line = message.slice(lineStart, message.indexOf("\n", start) < 0 ? message.length : message.indexOf("\n", start));
-  if (!LIST_ITEM.test(line)) return [];
+  const startOf = (at: number) => message.lastIndexOf("\n", at - 1) + 1;
+  const itemStart = startOf(start);
+  const lineEnd = message.indexOf("\n", itemStart);
+  const itemLine = message.slice(itemStart, lineEnd < 0 ? message.length : lineEnd);
+  if (!LIST_ITEM.test(itemLine)) return [];
+  const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
   const headings: Span[] = [];
-  let indent = /^\s*/.exec(line)![0].length;
-  for (let lineEnd = lineStart - 1; lineEnd >= 0; ) {
-    if (lineStart - lineEnd > HEADING_REACH) return undefined;
-    const from = message.lastIndexOf("\n", lineEnd - 1) + 1;
-    const text = message.slice(from, lineEnd);
-    lineEnd = from - 1;
+  let indent = indentOf(itemLine), paragraphs = 0;
+  for (let at = itemStart; at > 0; ) {
+    if (itemStart - at > HEADING_REACH) return undefined;
+    const lineStart = startOf(at - 1);
+    const text = message.slice(lineStart, at - 1);
+    at = lineStart;
     if (!text.trim()) continue;
-    const ownIndent = /^\s*/.exec(text)![0].length;
     if (LIST_ITEM.test(text)) {
-      if (ownIndent < indent) { headings.unshift(marked(from + LIST_ITEM.exec(text)![0].length, from + text.length, message)); indent = ownIndent; }
+      if (paragraphs) break; // another list above the heading paragraphs
+      if (indentOf(text) < indent) { headings.unshift(marked(lineStart + LIST_ITEM.exec(text)![0].length, lineStart + text.length, message)); indent = indentOf(text); }
       continue;
     }
-    if (ownIndent > indent) continue; // an item's wrapped text
-    const last = /(?:^|[.!?]\s+)([^.!?]*[.!?:]?\s*)$/.exec(text);
-    headings.unshift(marked(from + (last ? last.index + last[0].length - last[1].length : 0), from + text.length, message));
-    return headings.filter((span) => span.end > span.start);
+    // A run of text lines: the wrap of the item right above it, or a paragraph above the list.
+    let runStart = lineStart;
+    for (;;) {
+      if (itemStart - runStart > HEADING_REACH) return undefined;
+      if (runStart === 0) break;
+      const aboveStart = startOf(runStart - 1);
+      const above = message.slice(aboveStart, runStart - 1);
+      if (!above.trim() || LIST_ITEM.test(above)) break;
+      runStart = aboveStart;
+    }
+    const wrap = runStart > 0 && LIST_ITEM.test(message.slice(startOf(runStart - 1), runStart - 1));
+    if (wrap && !paragraphs) { at = runStart; continue; }
+    if (wrap) break;
+    headings.unshift(marked(runStart, lineStart + text.length, message));
+    paragraphs++;
+    at = runStart;
+    if (/:\s*[*_]*\s*$/.test(text) || paragraphs >= HEADING_PARAGRAPHS) break;
   }
   return headings.filter((span) => span.end > span.start);
 }

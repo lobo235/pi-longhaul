@@ -13,7 +13,7 @@ import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
 import { liftNamesRule, withdrawsSomething } from "./store/lift-words.ts";
-import { headingsAbove, LIST_ITEM, sentenceAround, type Span } from "./widen.ts";
+import { type Governing, headingsAbove, LIST_ITEM, sentenceAround, type Span } from "./widen.ts";
 import type { ToolContext } from "./tool-context.ts";
 
 export const LESSON_CHANNEL = "longhaul:lesson";
@@ -120,7 +120,7 @@ function partsOf(rule: string): string[] {
   }
   return merged.map((part) => part.replace(/[-]/g, (char) => UNSHIELD[char]).trim().replace(/^(?:but|and)\s+/i, "").replace(/[.!]+$/, "").trim()).filter(Boolean);
 }
-const RESTRICTION = /\b(?:only|unless|except|if|when|whenever|until|after|before|provided|as long as|so long as)\b/i;
+const RESTRICTION = /\b(?:only|just|solely|exclusively|unless|except|excepted|excluded|if|when|whenever|until|after|before|provided|as long as|so long as)\b/i;
 const CONDITION = /^(?:except|unless|or|nor|if|only|when|whenever|while|until|after|before|once|provided|as long as|so long as|as soon as|other than)\b/i;
 const SHIELD: Record<string, string> = { ";": "", ".": "", "!": "", "?": "", ",": "" };
 const UNSHIELD = Object.fromEntries(Object.entries(SHIELD).map(([char, stand]) => [stand, char]));
@@ -146,7 +146,7 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     const message = userWords(context, part.ordinal);
     const found = message === undefined ? null : locate(part.text, message);
     if (!message || !found) return `"${part.text.slice(0, 160)}" is not in the user's message ${part.ordinal} as written: quote their words exactly.`;
-    const sentence = sentenceAround(message, found.index, found.index + found[0].length, governs, leadsIn);
+    const sentence = sentenceAround(message, found.index, found.index + found[0].length, GOVERNING);
     // A slice of the old rule is carried as its whole parts, unless the user's sentence around it adds a "never" or a
     // limit those parts lack: then it is their new words (security re-review SEC-023: "Never push … anymore").
     const around = oldRule && within(oldRule, part.text) ? partsAround(part.text, oldRule) : [];
@@ -193,19 +193,28 @@ function partsAround(slice: string, oldRule: string): string[] {
   });
 }
 
-/** A sentence that governs the one before it: opens with a "never" or a condition, or is a fragment ("On Fridays, never."). */
-function governs(sentence: string): boolean {
-  const lead = unjoined(sentence).replace(/^[^\p{L}\p{N}]+/u, "");
-  return NEGATION.exec(lead)?.index === 0 || opens(lead) || fragment(sentence);
+/**
+ * When a neighbouring sentence belongs with a quoted one (src/widen.ts): one after it that opens with a "never" or a
+ * condition, one before it that ends in ":", a fragment either side ("Hotfixes and docs only.", "Not on Fridays."),
+ * the one before a quoted sentence that opens with "or", "nor" or another condition ("But only …"), and an inline list's
+ * lead whose words before the colon hold a "never" or a restriction.
+ */
+const GOVERNING: Governing = {
+  governs: (sentence) => { const lead = opening(sentence); return NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence); },
+  leadsIn: (sentence) => /:\s*$/.test(sentence) || fragment(sentence),
+  follows: (sentence) => CONDITION.test(unjoined(opening(sentence))), // "Or …", "But only …"; an "Also, …" is a rule of its own
+  limits: (lead) => NEGATION.test(lead) || RESTRICTION.test(lead),
+};
+const opening = (sentence: string) => sentence.trim().replace(/^[^\p{L}\p{N}]+/u, "");
+/** A sentence of a word or two and a "never" or a restriction, or a few words ending on one ("Release branches excepted."). */
+function fragment(sentence: string): boolean {
+  const size = distinct(meaningWords(sentence)).length;
+  return (size <= 2 && (NEGATION.test(sentence) || RESTRICTION.test(sentence))) || (size <= 4 && /\b(?:only|excepted|excluded|aside)\W*$/i.test(sentence));
 }
-/** A sentence that governs the one after it: a lead-in ending in ":", or a fragment ("Only on staging."). */
-const leadsIn = (sentence: string) => /:\s*$/.test(sentence) || fragment(sentence);
-const fragment = (sentence: string) => distinct(meaningWords(sentence)).length <= 1 && (NEGATION.test(sentence) || RESTRICTION.test(sentence));
 
 /** Where a quote's words are in a message, however its spaces and line breaks fall, as the quote check finds them. */
 const locate = (text: string, message: string) => new RegExp(text.trim().split(/\s+/).map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).exec(message);
 const unjoined = (clause: string) => clause.trim().replace(/^(?:but|and)\s+/i, "");
-const opens = (clause: string) => CONDITION.test(unjoined(clause));
 
 const sameClause = (left: string, right: string) => left.toLowerCase().replace(/[.!]+$/, "").trim() === right.toLowerCase().replace(/[.!]+$/, "").trim();
 
@@ -334,7 +343,9 @@ function quotedParts(asked: string, context: ToolContext, carried: readonly stri
  */
 function droppedParts(parts: readonly string[], pieces: readonly string[], said: ReadonlySet<string>) {
   // Kept only inside one piece: across the … between two, "never … force-push to main" is not the guard (SEC-017).
-  const missing = parts.filter((part) => !pieces.some((piece) => within(piece, part)));
+  // and inside one sentence or part of it: widened, "…now or never. Force-push to main…" is not the guard either.
+  const units = pieces.flatMap((piece) => partsOf(piece));
+  const missing = parts.filter((part) => !units.some((unit) => within(unit, part)));
   return { touched: missing.filter((part) => touches(part, said)), untouched: missing.filter((part) => !touches(part, said)) };
 }
 // A guard leaves only when the model, asked, leaves it out: word overlap cannot tell "force-push to feature branches is

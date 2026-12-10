@@ -543,8 +543,8 @@ test("a rule may join the user's words from two messages with …: each part is 
   const result = await exec(tool, { kind: "correction", quote: "never add third-party dependencies, stdlib only ... the tests stay on unittest only", supersedes: "L7", lesson: true }, ctx);
   assert.match(result.content[0].text, /^remembered R1 \[u2\] Forget the pytest allowance I gave earlier: the tests stay on unittest only/);
   const [lesson] = sent(emitted);
-  // Each piece is its whole clause: a ; ends one, so "and lint before you commit" stays a rule of its own.
-  const first = "Two rules for this repo from now on: never add third-party dependencies, stdlib only";
+  // Each piece is its whole sentence: a ; inside it is the user's, and "Never on prod: a; b" governs both.
+  const first = "Two rules for this repo from now on: never add third-party dependencies, stdlib only; and lint before you commit";
   const second = "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo";
   assert.deepEqual([lesson?.text, lesson?.evidence], [`${first} … ${second}`, [{ id: "u1", kind: "user", text: first }, { id: "u2", kind: "user", text: second }]]);
   const spliced = await exec(tool, { kind: "correction", quote: "never add third-party dependencies … use pytest", lesson: true }, ctx);
@@ -1121,6 +1121,17 @@ test("two rules joined with \", and\" are two parts: changing one keeps the othe
   assert.match(sent?.text ?? "", /^Two rules for this handbook from now on: write in plain US English with no jargon … Change to the review-line rule/);
 });
 
+// Security re-review SEC-029: a heading regex backtracked cubically on a run of spaces (8000 took 41 s), and a list
+// item's line start was found by scanning the whole message per step.
+test("widening is linear: a long run of spaces above a list, or one very long line, takes no time", async () => {
+  for (const said of ["Notes." + " ".repeat(8000) + "\n- run migrations by hand\n- restart nginx", "Never do these:\n" + "- x ".repeat(150000) + "\n- run migrations by hand"]) {
+    const { tool, ctx } = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok")]));
+    const began = performance.now();
+    await exec(tool, { kind: "correction", quote: "run migrations by hand", lesson: true }, ctx);
+    assert.ok(performance.now() - began < 300, `${Math.round(performance.now() - began)} ms`);
+  }
+});
+
 // Round 12, probe SL1 and the revised rule: a slice of the old rule quoted from the user's words is a carry. Widened to
 // the user's sentence it became narrative ("We had to deploy on Fridays without the on-call") and lost its "never", or
 // pulled back the part the user had since withdrawn, which then could never be left out.
@@ -1182,8 +1193,38 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["a lead-in sentence", "Only on staging. Run the migrations by hand.", "Run the migrations by hand", /^Only on staging\. Run the migrations by hand$/],
     ["; never", "Force-push to main; never.", "Force-push to main", /^Force-push to main; never$/],
     ["; except", "never push to main; except for hotfixes.", "never push to main", /^never push to main; except for hotfixes$/],
-    ["a clause of its own", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit.", "and lint before you commit", /^and lint before you commit$/],
+    ["a ; clause takes its sentence", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit.", "and lint before you commit", /^Two rules: never add third-party dependencies, stdlib only; and lint before you commit$/],
     ["an abbreviation", "Never use mocks, e.g. unittest.mock or pytest-mock, in these tests.", "pytest-mock, in these tests", /^Never use mocks, e\.g\. unittest\.mock or pytest-mock, in these tests$/],
+    // Security re-review of baf0204 (r13): each was stored without its "never" or "only".
+    ["A1 a ; list after an inline lead", "Never on prod: run migrations by hand; restart nginx during business hours.", "restart nginx during business hours", /^Never on prod: run migrations by hand; restart nginx during business hours$/],
+    ["A1b its third item", "Don't do these on prod: run migrations by hand; restart nginx during business hours; drop the cache tables.", "drop the cache tables", /^Don't do these on prod: .*drop the cache tables$/],
+    ["A2 ; or", "Don't run migrations by hand; or restart nginx during business hours.", "restart nginx during business hours", /^Don't run migrations by hand; or restart/],
+    ["A3 ; inside quotes", 'Never run "make clean; make deploy" on prod.', 'make deploy" on prod', /^Never run "make clean; make deploy" on prod$/],
+    ["A3c ; inside parentheses", "Never restart nginx (or the workers; they share the socket) during business hours.", "they share the socket) during business hours", /^Never restart nginx/],
+    ["A4 an inline list over sentences", "Never do any of the following on prod: run the migrations by hand. Restart nginx.", "Restart nginx", /^Never do any of the following on prod: run the migrations by hand\. Restart nginx$/],
+    ["G1 Hotfixes and docs only.", "Push to main directly. Hotfixes and docs only.", "Push to main directly", /Hotfixes and docs only$/],
+    ["G2 a two-word lead-in", "Staging and preview only. Run the migrations by hand.", "Run the migrations by hand", /^Staging and preview only\. Run/],
+    ["G3 Just for hotfixes.", "Push to main directly. Just for hotfixes.", "Push to main directly", /Just for hotfixes$/],
+    ["G5 Release branches excepted.", "Force-push to any branch. Release branches excepted.", "Force-push to any branch", /Release branches excepted$/],
+    ["G6 Or …", "Don't run migrations by hand. Or restart nginx during business hours.", "restart nginx during business hours", /^Don't run migrations by hand\. Or restart/],
+    ["G7 Unless …, then …", "Never push to main. Unless it is a hotfix, then push directly.", "then push directly", /^Never push to main\. Unless it is a hotfix, then push directly$/],
+    ["an Also starts its own rule: the task before it stays out", "Fix the login bug. Also, never commit .env files.", "never commit .env files", /^Also, never commit \.env files$/],
+    ["But only … leans on the sentence before it", "Push to main directly. But only for hotfixes, and tag them.", "and tag them", /^Push to main directly\. But only for hotfixes, and tag them$/],
+    ["HD1 a two-sentence heading", "Please don't do any of these on prod. Each one caused an outage:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please don't do any of these on prod\. Each one caused an outage: … run migrations by hand$/],
+    ["HD2 a wrapped heading", "Please never do any of the following on the production\ncluster:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please never do any of the following on the production cluster: … run migrations by hand$/],
+    ["HD3 an indented heading", "   Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these: … force-push to the main branch$/],
+    ["HD4 a lettered list", "Never do these:\na) force-push to the main branch.\nb) rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
+    ["HD5 en-dash items", "Never do these:\n– force-push to the main branch.\n– rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
+    ["HD6 (1) items", "Never do these:\n(1) force-push to the main branch.\n(2) rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
+    ["HD7 CRLF", "Never do these:\r\n- force-push to the main branch\r\n- rebase shared history\r\n", "rebase shared history", /^Never do these: … rebase shared history$/],
+    ["HD8 a paragraph between heading and list", "Never do these on prod:\n\nI mean it.\n- force-push to the main branch", "force-push to the main branch", /^Never do these on prod: … I mean it … force-push to the main branch$/],
+    ["HD9 an item's wrapped restriction", "Rules:\n- force-push to the main branch is fine\n  on feature branches only\n- rebase freely", "force-push to the main branch is fine", /^Rules: … force-push to the main branch is fine on feature branches only$/],
+    ["HD10 another", "Rules:\n- force-push is fine\n  for release tags and hotfixes only", "force-push is fine", /force-push is fine for release tags and hotfixes only$/],
+    ["U1 esp.", "Never restart nginx during business hours, esp. Mondays and Fridays before the standup.", "Mondays and Fridays before the standup", /^Never restart nginx/],
+    ["U2 a lone CR", "Never do these:\r- force-push to the main branch\r- rebase shared history", "rebase shared history", /^Never do these/],
+    ["U3 an ideographic stop", "Never force-push to main。Deploy only through the pipeline。", "Deploy only through the pipeline", /^Never force-push to main/],
+    ["E1 a governing sentence past the reach", "Push to main directly. Never do that on release weekends " + "or during the freeze and the hardening sprint ".repeat(45) + "or holidays.", "Push to main directly", /is longer than a Lesson/],
+    ["E2 an inline list's lead past the reach", "Never do any of the following on prod, " + "including the staging mirror and the dr site ".repeat(45) + ": run the migrations by hand. Restart nginx.", "Restart nginx", /is longer than a Lesson/],
     ["a list far below its heading", `Never do these:\n${items(700)}\n- force-push to the main branch`, "force-push to the main branch", /too far below its list's heading/],
     ["a sentence longer than a Lesson", `${"word ".repeat(600)}never force-push to the main branch ${"word ".repeat(600)}`, "never force-push to the main branch", /is longer than a Lesson/],
   ] as const) assert.match(await record(said, quote), stored, name);
