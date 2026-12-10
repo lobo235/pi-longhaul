@@ -187,11 +187,15 @@ const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|
 const PROGRESS = /\b(?:is|are) now (?:fully |all )?(?:annotated|green|passing|complete|done|fixed|clean)\b|\b(?:green|passing|clean) again\b|\bneeded manual\b|\bI (?:fixed|kept|forgot|had to)\b/i;
 
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
-function gotchaProblem(text: string, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
+function gotchaProblem(text: string, failure: LessonEvidence, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
   if (fix.text.length > EVIDENCE_TEXT_MAX) return `${fix.id} is too long to teach (over ${EVIDENCE_TEXT_MAX} characters): a gotcha's fix is one command a later session can run.`;
   const id = [...text.replace(/`[^`]*`/g, " ").matchAll(/\b[CEuq]\d+\b/g)].map((match) => match[0]).find((candidate) => evidenceOf(candidate, context, { anyCommand: true, error: true }) || context.index.messages.some((message) => message.ordinal === candidate));
   if (id) return `a Lesson is read in later sessions, where ${id} means nothing: say what it shows instead.`;
   if (SHELL_SLIP.test(text)) return "a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
+  if (/\b(?:write|edit) tool\b/i.test(text)) return "a slip with the agent's own tools (a file the write tool left without a final newline) holds in every repository: say only what the repository's check needs, or no Lesson.";
+  // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
+  const recordsOnly = fix.text.split(/&&|\|\||[;\n]/).map((part) => part.trim()).filter(Boolean).every((part) => /^(?:cd\s|git\s+(?:-C\s+\S+\s+)?(?:add|commit)\b)/.test(part));
+  if (recordsOnly && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
   const commands = [fix.text, ...commandsIn(text)];
   const install = commands.map(packageInstall).find(Boolean);
@@ -268,7 +272,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     if (!evidence) return fail(why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n> or a C<n> that exited non-zero.`);
     const fix = evidenceOf(params.fix?.trim() ?? "", context, { worked: true });
     if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command that worked instead (exit 0).");
-    const problem = gotchaProblem(text, fix, context, cwd);
+    const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }

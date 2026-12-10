@@ -906,3 +906,18 @@ test("a dropped clause the user's words speak about is named with the words, and
   const result = await exec(tool, { kind: "correction", quote: 'money in reports is plain "EUR 12346" now, easier to paste', supersedes: "L5", lesson: true }, ctx);
   assert.match(result.content[0].text, /The user's words speak about it \(.*money.*\): if they changed or withdrew it, send the same call again and it is dropped; if part of it still holds, quote where the user says so\.$/);
 });
+
+// Round 8 (2026-12-10): two gotchas cited a commit as their fix, and one blamed the agent's own write tool.
+test("a gotcha whose fix only records the work, or that is about the agent's own tools, is refused with the way out (table)", async () => {
+  const cases: Array<[string, string, string, RegExp | undefined]> = [
+    ["a commit as the fix", 'git add -A && git commit -m "cmd/linkcheck: add -stats"', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
+    ["a commit after the fix", 'make lint && git commit -am "lint"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
+  ];
+  for (const [name, fixCommand, text, expected] of cases) {
+    const { tool, ctx, emitted } = setup(ENABLED, lintSession(fixCommand));
+    const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    if (expected) assert.match(result.content[0].text, expected, name);
+    assert.equal(sent(emitted).length, expected ? 0 : 1, `${name}: ${result.content[0].text}`);
+  }
+});

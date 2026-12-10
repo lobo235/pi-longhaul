@@ -43,8 +43,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
   is a rule sharing words with it.
 - **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
   package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
-  (`C11`), slips with the shell itself (a pipe that hid an exit code, backticks inside double quotes), and progress
-  (`is now green`). The machine-change check also reads the gotcha's text now, and sees through wrappers (`env`,
+  (`C11`), slips with the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double
+  quotes, the write tool's missing final newline), progress (`is now green`), and a fix that only commits the work. The machine-change check also reads the gotcha's text now, and sees through wrappers (`env`,
   `sh -c`, a subshell), full paths and a script fetched and run. Of 36 gotchas agents tried to record in test sessions, these and the machine-change check stop
   15 of the 16 that were wrong and none of the 20 that were right. A small local model tried as a judge instead
   (up to 4B parameters on CPU) wrongly rejected good ones or took seconds per gotcha, so none ships.

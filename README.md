@@ -254,7 +254,9 @@ gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal o
 gotcha must teach something about the repository, so these are refused too, each with the reason: installing a tool
 or a package (setup, done once; running it without an install, such as `go run pkg@version` or `npx`, is fine), a
 path of this machine outside the repository, a session id (`C11`, `u4`, meaningless in a later session), a slip with
-the shell itself (a pipe that hid an exit code, backticks inside double quotes), and progress (`is now green`).
+the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double quotes, a file the
+write tool left without a final newline), progress (`is now green`), and a fix that only commits the work when
+the failure was not git's.
 Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
 
 A rule quotes the user: one substring of one message, or such quotes from several messages joined with `…`. A quote
