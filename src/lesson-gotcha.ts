@@ -102,6 +102,32 @@ function toolCallOf(fix: LessonEvidence, context: ToolContext): { strings: strin
   return { strings: stringsIn(args), ...(verb ? { destroys: verb } : {}) };
 }
 
+/** The program each part of a command runs (`go`, `sed`), whatever its length, `cd` aside. */
+const programsOf = (command: string) => command.split(/&&|\|\|?|[;\n]/)
+  .map((part) => /^\s*(?:\w+=\S*\s+)*([\w.+-]+)/.exec(part)?.[1]?.toLowerCase())
+  .filter((name): name is string => name !== undefined && name !== "cd" && name.length >= 2);
+/** Whether `failure` shares a word with `text`, or is a command whose program the text names (`go run`: two letters). */
+function isAbout(failure: LessonEvidence, text: string): boolean {
+  const words = commandWords(text);
+  if ([...commandWords(failure.text)].some((word) => words.has(word))) return true;
+  const tokens = new Set(text.toLowerCase().match(/[a-z0-9_.+-]+/g) ?? []);
+  return failure.kind === "command" && programsOf(failure.text).some((name) => tokens.has(name));
+}
+
+/**
+ * Whether a gotcha's failure or fix is about something else, with the kind of id a refusal should then offer; checked
+ * after every other refusal, since each of those says more. A failure with no word of the Lesson is an earlier one,
+ * cited because one was required (live, 2026-12-10: a `sed` error for a test that timed out; 16 of 111 eval gotchas, all
+ * mis-cited or `(no output)`). A fix with no word of the Lesson or its failure is another command (live L3, and 6 of 109
+ * eval gotchas: a probe, `ls; cat README*`, a bare commit); the 2 good ones among those 6 pass once the text names it.
+ */
+export function unrelated(text: string, failure: LessonEvidence, fix: LessonEvidence): { text: string; cite: "failure" | "fix" } | undefined {
+  if (!isAbout(failure, text)) return { text: `${failure.id} (\`${head(failure.text)}\`) has nothing in common with the Lesson: cite the failure it is about, and name what failed in the text. If no record holds that failure (a pipe can hide one), no Lesson.`, cite: "failure" };
+  const about = new Set([...commandWords(text), ...commandWords(failure.text)]);
+  if (![...commandWords(fix.text)].some((word) => about.has(word))) return { text: `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`, cite: "fix" };
+  return undefined;
+}
+
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
 export function gotchaProblem(text: string, failure: LessonEvidence, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
   if (fix.text.length > EVIDENCE_TEXT_MAX) return `${fix.id} is too long to teach (over ${EVIDENCE_TEXT_MAX} characters): a gotcha's fix is one command a later session can run.`;
@@ -128,10 +154,6 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   if (told) return `the text shows \`${told.slice(0, 200)}\`, which changes this machine, even as the command that fails: a later session may run it. Describe that failure in words, and keep the way that works from the repository.`;
   const path = outsidePath(text, cwd, homedir());
   if (path) return `a gotcha holds for the repository on any machine; \`${path}\` is this machine's. Leave it out, or no Lesson.`;
-  // Last, since every refusal above says more. A fix with no word of the Lesson or its failure is another command, cited because one was required (live L3, and
-  // 6 of 109 eval gotchas: a probe, `ls; cat README*`, a bare commit). The 2 good ones among those 6 pass once the text names the command.
-  const about = new Set([...commandWords(text), ...commandWords(failure.text)]);
-  if (![...commandWords(fix.text)].some((word) => about.has(word))) return `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`;
   return undefined;
 }
 

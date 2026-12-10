@@ -103,9 +103,12 @@ test("extractJsonCandidate: a fenced answer one closer short, and a trailing com
 
 test("extractJsonCandidate: a long malformed answer full of quotes is scanned in linear time (security.md T4: no event-loop stall)", () => {
   const answer = `{"a":[${'"",'.repeat(100_000)}`;
-  const started = performance.now();
-  extractJsonCandidate(answer);
-  const elapsedMs = performance.now() - started;
+  // The best of three: one run on a loaded host or a slow runner measures the host, not the scan (load 16, 2026-12-10).
+  const elapsedMs = Math.min(...Array.from({ length: 3 }, () => {
+    const started = performance.now();
+    extractJsonCandidate(answer);
+    return performance.now() - started;
+  }));
   assert.ok(elapsedMs < 500, `took ${Math.round(elapsedMs)} ms for ${answer.length} chars; quadratic was ~4 s`);
 });
 

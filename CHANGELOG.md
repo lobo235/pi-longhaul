@@ -27,6 +27,11 @@ entries and log event types. Rendered state text, prompt wording and section lay
   fix; not an id at all), names the part that carries a credential (`C4 (the fix)`) rather than "the Lesson or its
   evidence", and ends with up to three recent runs it can cite, with their exit codes, plus the newest errors for a
   failure. A live session guessed eight ids before one was taken.
+- **A gotcha's failure must be about the Lesson.** Only the fix was checked against the Lesson, so a live session
+  cited a `sed` error from an hour before for a test run that timed out, and that would have been sent. A failure
+  that shares no word with the Lesson, nor a program it names (`go run`), is refused with the failures it can cite,
+  or no Lesson when none holds it. On 111 eval gotchas from coding and non-coding sessions it refuses 16, every one
+  of them mis-cited or an error that read `(no output)`. Both relevance refusals now end with the ids they can cite.
 - **A Lesson call no longer rescans the whole branch.** Its credential check reads the branch's credentials once and
   then only what was appended since, so a session of a gigabyte stops pausing about 30 seconds on every Lesson call.
 - **A carried run is redacted again when it is read back**, as a new run and a carried error already were: the

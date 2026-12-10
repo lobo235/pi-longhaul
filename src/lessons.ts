@@ -8,7 +8,7 @@
  */
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
-import { citable, cut, evidenceOf, gotchaProblem, notAFailure, notAFix, PIPE_HIDES, repoRelative } from "./lesson-gotcha.ts";
+import { citable, cut, evidenceOf, gotchaProblem, notAFailure, notAFix, PIPE_HIDES, repoRelative, unrelated } from "./lesson-gotcha.ts";
 import { addsLimit, meaningWords, partsOf, quotedParts, sliceOf, userWords, widened } from "./lesson-quote.ts";
 import { limiting, supersedeRefusal } from "./lesson-supersede.ts";
 import { liftNamesRule, withdrawsSomething } from "./store/lift-words.ts";
@@ -162,6 +162,8 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     if (redacted) return fail(`${redacted[0].id} (${redacted[1]}) ${CREDENTIAL_REFUSAL}`);
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
+    const off = unrelated(text, evidence, fix);
+    if (off) return fail(`${off.text}${citable(context, off.cite, checks.carries)}`);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
   // A rule: the words the correction itself is verified on, so a rule is only ever the user's.

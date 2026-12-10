@@ -2062,3 +2062,22 @@ test("a fix that carries a span credential is refused as one before any check th
   assert.doesNotMatch(result, /Summer2024x/);
   assert.deepEqual(sent(emitted), []);
 });
+
+test("a gotcha's failure must be about the Lesson: an unrelated earlier failure is refused with the failures it can cite, a two-letter program named in the text is not (live, 2026-12-10)", async () => {
+  const branch = chain([
+    userEntry("m1", "fix the exit code check"),
+    assistantEntry("a1", "edit", [{ name: "bash", arguments: { command: "sed -i s/a/b/" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "sed: no input files\n\nCommand exited with code 4", true),
+    assistantEntry("a2", "run", [{ name: "bash", arguments: { command: "go run ./cmd/check" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "exit status 2\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "build", [{ name: "bash", arguments: { command: "go build -o bin/check ./cmd/check && ./bin/check; echo $?" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "2", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const text = "`go run` does not pass the program's own exit status through (2 shows as 1); build the check with `go build -o bin/check` when the exit code matters.";
+  const refused = (await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C3", lesson: true }, ctx)).content[0].text;
+  assert.match(refused, /^not remembered: C1 \(`sed -i s\/a\/b\/`\) has nothing in common with the Lesson: cite the failure it is about/, refused);
+  assert.match(refused, /Citable now as the failure: C2 \(exit 1\) `go run \.\/cmd\/check`/, refused);
+  assert.match((await exec(tool, { kind: "dead-end", text, evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
+  assert.equal(sent(emitted).length, 1);
+});
