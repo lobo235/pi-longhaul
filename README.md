@@ -270,7 +270,7 @@ change applies. A gotcha's sentence is the agent's own, so a listener should sho
 with their evidence, never as rules ([docs/security.md](docs/security.md), T2). A Lesson whose text
 or evidence carries a credential is refused. A session writes at most `lessons.perSession` (5) new Lessons, and
 as many changes to existing ones (`supersedes`, `obsolete`, a lift), counted apart so that retiring a wrong Lesson
-never costs the one that replaces it. With Lessons on, the tool's schema and guidance grow by about 1,650 characters. With them off, the model sees exactly
+never costs the one that replaces it. With Lessons on, the tool's schema and guidance grow by about 1,920 characters. With them off, the model sees exactly
 what a Longhaul without the feature shows. The schema is set when the session starts, so turning Lessons on takes
 effect in the next session.
 
