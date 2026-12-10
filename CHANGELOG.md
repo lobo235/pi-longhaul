@@ -48,7 +48,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
   clause cannot come back as new words beside the change that replaced it. A guard the user's message withdraws by
   name, carried back anyway, is put to the question with their words, and left out it stays out. A sentence scoped
   to the task (`for this change only`, `this time`) is never taken into a rule as governing words. A part that is no
-  guard, whose words the user's new words put under a `no` or a `never`, is theirs to decide, never kept beside them. A clause after `; and` is stored without its
+  guard, whose words the user's new words put under a `no` or a `never`, is theirs to decide, never kept beside them.
+  A rule cites at most 10 of the user's words, a list item each, the most the wiki keeps. A clause after `; and` is stored without its
   `and`. A part is never split at a comma, a colon or
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
   supersede that only repeats the old rule is refused. `quote` and the evidence are the

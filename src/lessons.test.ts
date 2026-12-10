@@ -1339,6 +1339,15 @@ test("a permission the user's new words negate is theirs to decide", async () =>
   assert.match((await guard(both)).lesson?.text ?? (await guard(both)).lesson?.text ?? "", /Never run migrations by hand on prod$/);
 });
 
+// The wiki keeps at most 10 evidence items a Lesson; one per list item, an 11-item quote would be lost there.
+test("a rule cites at most 10 of the user's words", async () => {
+  const items = Array.from({ length: 11 }, (_, at) => `step number ${at + 1} of the release`);
+  const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", `Never skip these:\n${items.map((item) => `- ${item}`).join("\n")}`), assistantEntry("a1", "ok")]));
+  const result = await exec(tool, { kind: "correction", quote: items.join(" … "), lesson: true }, ctx);
+  assert.equal(sent(emitted).length, 0);
+  assert.match(result.content[0].text, /more than 10 of the user's words/);
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {

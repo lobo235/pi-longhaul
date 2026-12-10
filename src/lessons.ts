@@ -446,6 +446,8 @@ const distinct = (words: ReadonlySet<string>) => [...words].filter((word) => ![.
 
 /** What the rule checks can ask: the old rule's words, and whether the model already confirmed a supersede. */
 /** `sentFrom`: the newest user message a Lesson this session sent with these words quoted, as its number, if one did. */
+/** What the Lessons store keeps of a Lesson's evidence (the wiki: 10 items). */
+const EVIDENCE_ITEMS = 10;
 export type RuleChecks = { lookup?: LessonLookup; confirmed?: (target: string, parts: readonly string[]) => boolean; sentFrom?: (text: string) => number | undefined };
 
 function recordBody(params: LessonRequest, context: ToolContext, cwd: string, checks: RuleChecks = {}): Resolved<LessonBody> {
@@ -499,6 +501,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   const withdrawal = new Map(oldClauses.flatMap((part) => { const message = messages.find((text) => liftNamesRule(text, part)); return message ? [[part, message] as const] : []; })); // narrowed in supersedeRefusal
   const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal), fresh, heard, withdrawal, parts.map((part) => part.text), checks);
   if (refusal) return refusal;
+  if (fresh.flatMap((part) => part.words ?? [part.text]).length > EVIDENCE_ITEMS) return fail(`your quote cites more than ${EVIDENCE_ITEMS} of the user's words (a list item is one): a Lesson keeps at most ${EVIDENCE_ITEMS}, so quote fewer.`);
   // The quote and the evidence are the user's new words alone; carried parts are in `text`, for the listener to compare.
   return { ok: true, value: { action, type, text: quoted, quote: fresh.flatMap((part) => part.words ?? [part.text]).join(" … "), evidence: fresh.flatMap((part) => (part.words ?? [part.text]).map((text) => ({ id: part.ordinal!, kind: "user" as const, text }))), supersedes } };
 }
