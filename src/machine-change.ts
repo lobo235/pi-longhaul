@@ -9,7 +9,8 @@ import { posix } from "node:path";
 /** Commands whose last path argument is where they write, and commands that write every path they are given. */
 const WRITES_LAST = new Set(["ln", "cp", "mv", "install", "rsync"]);
 const WRITES_ALL = new Set(["rm", "rmdir", "mkdir", "touch", "chmod", "chown", "tee"]);
-/** Commands that change the machine wherever they run: privilege, package managers, global installs and settings. */
+/** Commands that change the machine wherever they run: privilege, package managers, global installs and settings.
+ * A nix profile install persists; `nix shell` / `nix-shell -p` / `nix run` last one command, so they are not listed. */
 const MACHINE_WIDE: RegExp[] = [
   /^(?:sudo|doas)\b/,
   /^(?:apt|apt-get|dnf|yum|zypper|brew|snap|apk)\s+(?:-\S+\s+)*(?:install|add|reinstall)\b/,
@@ -20,6 +21,8 @@ const MACHINE_WIDE: RegExp[] = [
   /^python[\d.]*\s+-m\s+pip\s+install\b/,
   /^(?:go|cargo|gem)\s+install\b/,
   /^uv\s+tool\s+install\b/,
+  /^nix\s+profile\s+(?:install|add)\b/,
+  /^nix-env\s+(?:-[a-zA-Z]*i[a-zA-Z]*|--install)\b/,
   /^git\s+config\s+(?:--global|--system)\b/,
 ];
 const PIPED_INSTALL = /\b(?:curl|wget)\b[^;&|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/;
@@ -47,9 +50,56 @@ function changesMachine(segment: string, cwd: string, home: string): boolean {
   return WRITES_ALL.has(word) && paths.some((arg) => outside(arg, cwd, home));
 }
 
+const SEGMENTS = /&&|\|\||[;|\n]/;
+const isPath = (word: string) => word === "." || /^\.{0,2}\//.test(word);
+/** Flags whose value is a file of requirements or the project itself, not a package. */
+const FILE_FLAGS = new Set(["-r", "--requirement", "-c", "--constraint", "-e", "--editable"]);
+
+/** The package or tool names an install names: arguments that are neither options, nor the values of FILE_FLAGS, nor paths. */
+function named(args: string[]): string[] {
+  return args.filter((arg, index) => !arg.startsWith("-") && !FILE_FLAGS.has(args[index - 1] ?? "") && !isPath(unquote(arg)));
+}
+
+/** Whether one segment installs a named package or tool. */
+function installs(segment: string): boolean {
+  let command = segment;
+  while (ASSIGNMENT.test(command)) command = command.replace(ASSIGNMENT, "");
+  const words = command.split(/\s+/).map(unquote);
+  let [tool, ...rest] = [words[0].split("/").pop() ?? "", ...words.slice(1)];
+  if (/^python[\d.]*$/.test(tool) && rest[0] === "-m") [tool, ...rest] = rest.slice(1);
+  if (tool === "uv" && rest[0] === "pip") [tool, ...rest] = rest;
+  const at = rest.findIndex((word) => !word.startsWith("-"));
+  const [verb, args] = [rest[at] ?? "", rest.slice(at + 1)];
+  if (tool === "make") return verb === "install";
+  if (tool === "yarn") return verb === "add" || (verb === "global" && args[0] === "add");
+  if (tool === "pipx" || (tool === "uv" && verb === "tool")) return verb === "install" || args[0] === "install";
+  const verbs: Record<string, string[]> = { pip: ["install"], pip3: ["install"], uv: ["add"], npm: ["i", "install", "add"], pnpm: ["i", "install", "add"], bun: ["i", "install", "add"], go: ["install", "get"], cargo: ["install", "add"], gem: ["install"], bundle: ["add"], composer: ["require"] };
+  return (verbs[tool] ?? []).includes(verb) && (tool === "go" && verb === "install" ? true : named(args).length > 0);
+}
+
+/**
+ * The part of `command` that installs a named package or tool, wherever it lands: done once, an install holds for every
+ * later session, so it is never a Lesson. Installing from the repository's own lockfile or manifest (`npm ci`,
+ * `pip install -r requirements.txt`, `uv sync`) is repeated in every checkout, and running a tool without installing
+ * it (`go run pkg@v`, `npx`, `nix shell`) installs nothing; neither is named.
+ */
+export function packageInstall(command: string): string | undefined {
+  return command.split(SEGMENTS).map((segment) => segment.trim()).find((segment) => segment && installs(segment));
+}
+
 /** The part of `command` that changes the machine outside `cwd`, or undefined when it stays in the repository. */
 export function machineChange(command: string, cwd: string, home: string): string | undefined {
   const piped = PIPED_INSTALL.exec(command);
   if (piped) return piped[0];
-  return command.split(/&&|\|\||[;|\n]/).map((segment) => segment.trim()).find((segment) => segment && changesMachine(segment, cwd, home));
+  return command.split(SEGMENTS).map((segment) => segment.trim()).find((segment) => segment && changesMachine(segment, cwd, home));
+}
+
+const PROSE_PATH = /(?:^|[\s`'"(=,])((?:~|\$HOME|\$\{HOME\})(?:\/[^\s`'")\],;]*)?|\/(?:usr|opt|etc|var|home|root|bin|sbin|lib|lib64|srv|mnt|media|snap|nix)(?:\/[^\s`'")\],;]*)?)/g;
+
+/**
+ * The first path in `text` that lies outside the repository, /tmp and /dev: a gotcha naming one describes this machine,
+ * which a later session on another machine, or after the machine changed, cannot rely on (seen in use, 2026-12-10).
+ */
+export function outsidePath(text: string, cwd: string, home: string): string | undefined {
+  return [...text.matchAll(PROSE_PATH)].map((match) => match[1].replace(/[.:]$/, "")).find((path) => outside(path, cwd, home));
 }

@@ -356,6 +356,9 @@ test("lessons on: the model is shown the Lesson fields, the obsolete kind and th
   // A decision is this task's: the model is never offered one as a Lesson (2026-12-09).
   assert.doesNotMatch(guidelines[3], /\(decision:/);
   assert.match(guidelines[3], /A decision is never a Lesson/);
+  // An install is setup, done once; a slip of the agent's own teaches the project nothing (2026-12-10).
+  assert.match(guidelines[3], /a tool install \(setup, done once\), or a slip of your own/);
+  assert.match(guidelines[3], /quote the whole rule that now binds: their new words, joined with … to what still holds from an earlier message/);
   assert.match(JSON.stringify(tool.parameters.properties.lesson), /this correction or dead end as a project Lesson/);
 });
 
@@ -414,4 +417,132 @@ test("a skill's text is the skill author's, not the user's: a lift is judged on,
   const lift = await exec(tool, { kind: "lift", target: "L2", quote: "forget the lock rule, plain npm is fine for it now" }, lifted);
   assert.match(lift.content[0].text, /Lesson sent: obsolete L2/);
   assert.deepEqual(sent(emitted).map((event) => (event.evidence as Array<{ text: string }>)[0].text), ["forget the lock rule, plain npm is fine for it now"]);
+});
+
+/** `make lint` failed (C1) because staticcheck is missing; `fixCommand` (C2) then worked. */
+function lintSession(fixCommand: string) {
+  return chain([
+    userEntry("m1", "CI runs make lint now; run it"),
+    assistantEntry("a1", "linting", [{ name: "bash", arguments: { command: "make lint" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "make: staticcheck: No such file or directory\n\nCommand exited with code 2", true),
+    assistantEntry("a2", "again", [{ name: "bash", arguments: { command: fixCommand } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "ok", false),
+  ]);
+}
+
+// Seen in use (2026-12-10): "make lint fails until `go install …staticcheck@v0.8.2`" -- the fix only ran lint, so the
+// install rode in the text. Done once, an install holds for every later session: it is setup, never a Lesson.
+test("a gotcha that installs a named tool, in its fix or in its text, is refused as setup, and nothing is written (table)", async () => {
+  const cases: Array<[string, string, string, string]> = [
+    ["in the fix", "go install honnef.co/go/tools/cmd/staticcheck@v0.8.2 && make lint", "make lint needs staticcheck", "go install honnef.co/go/tools/cmd/staticcheck@v0.8.2"],
+    ["in the text", "PATH=$PATH:$HOME/go/bin make lint", "make lint fails until `go install honnef.co/go/tools/cmd/staticcheck@v0.8.2`", "go install honnef.co/go/tools/cmd/staticcheck@v0.8.2"],
+    ["in the text, no code span", ". .venv/bin/activate && make lint", "make lint fails with exit 127 until you pip install mypy into the venv", "pip install mypy into the venv"],
+  ];
+  for (const [name, fixCommand, text, install] of cases) {
+    const { tool, ctx, emitted, entries } = setup(ENABLED, lintSession(fixCommand));
+    const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    assert.equal(result.content[0].text, `not remembered: installing a tool or package is setup, done once, not a Lesson (\`${install}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`, name);
+    assert.equal(emitted.length + entries.length, 0, name);
+  }
+});
+
+test("a gotcha that runs a tool without installing it is sent", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+  await exec(tool, { kind: "dead-end", text: "make lint needs staticcheck, which this repository does not vendor; `go run` it at the pinned version", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.equal(sent(emitted).length, 1);
+});
+
+// Seen in use (2026-12-10): "the make targets only work because ~/.local/bin holds shims" (shims the session made), and
+// "…passes vacuously (C25, C26)": the first is this machine, the second means nothing to a later session.
+test("a gotcha naming a path outside the repository, or one of this session's record ids, is refused; a lint code that only looks like an id is not (table)", async () => {
+  const cases: Array<[string, string, string | undefined]> = [
+    ["a home path", "make lint only works because ~/.local/bin holds a staticcheck shim", "not remembered: a gotcha holds for the repository on any machine; `~/.local/bin` is this machine's. Leave it out, or no Lesson."],
+    ["a system path", "make lint needs staticcheck, and /usr/local/bin is read-only here; `go run` it", "not remembered: a gotcha holds for the repository on any machine; `/usr/local/bin` is this machine's. Leave it out, or no Lesson."],
+    ["a session id", "make lint needs staticcheck (C1); `go run` it", "not remembered: a Lesson is read in later sessions, where C1 means nothing: say what it shows instead."],
+    ["a lint code", "make lint fails E501 on long lines without staticcheck; `go run` it", undefined],
+  ];
+  for (const [name, text, expected] of cases) {
+    const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+    const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    if (expected) assert.equal(result.content[0].text, expected, name);
+    assert.equal(sent(emitted).length, expected ? 0 : 1, name);
+  }
+});
+
+// Seen in use (2026-12-10): 9 of one session's 13 refusals cited `go test ./... 2>&1 | tail -30`, which failed but exited
+// 0 (tail's code), or an E<n> the failure never produced; the refusal said only what a gotcha needs, so the model
+// guessed again.
+test("a gotcha citing a command that exited 0 or an id the session never issued is told why, and a pipe is named as what hid the failure (table)", async () => {
+  const piped = chain([
+    userEntry("m1", "Run the tests"),
+    assistantEntry("a1", "testing", [{ name: "bash", arguments: { command: "go test ./... 2>&1 | tail -3" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "--- FAIL: TestGolden\nFAIL", false),
+    assistantEntry("a2", "again", [{ name: "bash", arguments: { command: "go generate ./... && go test ./..." } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "ok", false),
+  ]);
+  const cases: Array<[string, string, string]> = [
+    ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run."],
+    ["an id never issued", "E3", "not remembered: E3 is not in this session's record; a gotcha Lesson needs `evidence`: the failure, an E<n> or a C<n> that exited non-zero."],
+  ];
+  for (const [name, evidence, expected] of cases) {
+    const { tool, ctx } = setup(ENABLED, piped);
+    const result = await exec(tool, { kind: "dead-end", text: "the golden test fails until go generate writes the file", evidence, fix: "C2", lesson: true }, ctx);
+    assert.equal(result.content[0].text, expected, name);
+  }
+});
+
+test("a command's own text is taken as the citation of the command it names", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+  await exec(tool, { kind: "dead-end", text: "make lint needs staticcheck; `go run` it at the pinned version", evidence: "make lint", fix: "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...", lesson: true }, ctx);
+  const [lesson] = sent(emitted);
+  assert.deepEqual([lesson?.evidence, lesson?.fix], [[{ id: "C1", kind: "command", text: "make lint" }], { id: "C2", text: "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..." }]);
+});
+
+// Seen in use (2026-12-10): fixes stored as `cd /home/<user>/…/repo && make lint` put the checkout's path in the wiki.
+test("a gotcha's commands and text are kept relative to the repository: a leading cd into it is dropped, its path becomes relative", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("cd /work/example && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 /work/example/..."));
+  await exec(tool, { kind: "dead-end", text: "make lint needs staticcheck; /work/example/Makefile calls it bare, so `go run` it", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  const [lesson] = sent(emitted);
+  assert.deepEqual([lesson?.text, lesson?.fix], ["make lint needs staticcheck; Makefile calls it bare, so `go run` it", { id: "C2", text: "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..." }]);
+});
+
+test("a sibling path that only starts with the repository's path is left alone", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./... /work/example2/x"));
+  await exec(tool, { kind: "dead-end", text: "make lint needs staticcheck; `go run` it", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.equal((sent(emitted)[0]?.fix as { text: string } | undefined)?.text, "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./... /work/example2/x");
+});
+
+// Seen in use (2026-12-10): one session sent "before every commit run both ./lint.sh and make test, not just lint" and
+// then "run both ./lint.sh and make test, not just lint" -- two Lessons for one rule.
+test("a Lesson whose words are already in one this session sent is refused as a repeat; a fuller one is sent", async () => {
+  const said = "Change to the lint rule: before every commit run both ./lint.sh and make test, not just lint.";
+  const sentRule = (text: string) => customEntry(`l-${text.length}`, "compaction-state.lesson", { v: 1, action: "record", type: "rule", text, quote: text, evidence: [{ id: "u1", kind: "user", text }] });
+  const shorter = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok"), sentRule("run both ./lint.sh and make test")]));
+  await exec(shorter.tool, { kind: "correction", quote: "before every commit run both ./lint.sh and make test, not just lint", lesson: true }, shorter.ctx);
+  assert.equal(sent(shorter.emitted).length, 1);
+  const fuller = setup(ENABLED, chain([userEntry("m1", said), assistantEntry("a1", "ok"), sentRule("before every commit run both ./lint.sh and make test, not just lint")]));
+  const result = await exec(fuller.tool, { kind: "correction", quote: "run both ./lint.sh and make test, not just lint", lesson: true }, fuller.ctx);
+  assert.equal(result.content[0].text, 'not remembered: this repeats a Lesson this session already sent ("before every commit run both ./lint.sh and make test, not just lint"); it is kept once.');
+  assert.equal(sent(fuller.emitted).length, 0);
+});
+
+// Seen in use (2026-12-10): "forget the pytest allowance: the tests stay on unittest only" superseded "the package stays
+// stdlib only, but the tests may use pytest" with its second half alone, and stdlib-only was lost. The rule that binds
+// is spread over two messages, so a rule may join quotes from both.
+test("a rule may join the user's words from two messages with …: each part is checked as a quote, both go out as evidence, and the newest part is remembered", async () => {
+  const branch = chain([
+    userEntry("m1", "Two rules for this repo from now on: never add third-party dependencies, stdlib only; and lint before you commit."),
+    assistantEntry("a1", "ok"),
+    userEntry("m2", "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo."),
+    assistantEntry("a2", "ok"),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = await exec(tool, { kind: "correction", quote: "never add third-party dependencies, stdlib only ... the tests stay on unittest only", supersedes: "L7", lesson: true }, ctx);
+  assert.match(result.content[0].text, /^remembered R1 \[u2\] the tests stay on unittest only/);
+  const [lesson] = sent(emitted);
+  assert.deepEqual([lesson?.text, lesson?.evidence], ["never add third-party dependencies, stdlib only … the tests stay on unittest only", [
+    { id: "u1", kind: "user", text: "never add third-party dependencies, stdlib only" }, { id: "u2", kind: "user", text: "the tests stay on unittest only" },
+  ]]);
+  const spliced = await exec(tool, { kind: "correction", quote: "never add third-party dependencies … use pytest", lesson: true }, ctx);
+  assert.match(spliced.content[0].text, /^not remembered: a rule Lesson quotes the user/);
 });

@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, lessonBodyOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest } from "./lessons.ts";
+import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, lessonBodyOf, repeatOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -81,7 +81,7 @@ const LESSON_PARAMETERS = Type.Object({
 });
 
 const lessonGuideline = (perSession: number) =>
-  `With \`lesson: true\` a correction or dead end is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} new Lessons and ${perSession} changes to Lessons per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), or a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked, which must work from inside the repository: no sudo, no install, no write outside it). A decision is never a Lesson, and neither are progress, results, hashes, a ruling for one task, or an approval. Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson stands on its own: its text names no other L<n>. When the user revises or replaces a rule a listed Lesson holds, record their new rule with \`supersedes: L<n>\`; a Lesson that stopped holding: kind obsolete, target L<n>, evidence C<n>/E<n>; a rule Lesson the user withdrew: kind lift, target L<n>, quote.`;
+  `With \`lesson: true\` a correction or dead end is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} new Lessons and ${perSession} changes to Lessons per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), or a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked, which must work from inside the repository: no sudo, no install, no write outside it). A decision is never a Lesson, and neither are progress, results, hashes, a ruling for one task, an approval, a tool install (setup, done once), or a slip of your own (a pipe that hid an exit code, shell quoting). Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson stands on its own: its text names no other L<n>. When the user revises or replaces a rule a listed Lesson holds, record their new rule with \`supersedes: L<n>\`, and quote the whole rule that now binds: their new words, joined with … to what still holds from an earlier message; a Lesson that stopped holding: kind obsolete, target L<n>, evidence C<n>/E<n>; a rule Lesson the user withdrew: kind lift, target L<n>, quote.`;
 
 type RememberDeps = { readConfig: ReadFileFn; now: () => Date };
 
@@ -160,7 +160,13 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   const credentials = () => spanCredentials(branch.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])));
   const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd);
   if (!body.ok) return refused(body.error, "lesson");
-  const carrier = body.value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, params, branch, config);
+  const repeat = repeatOf(branch, body.value);
+  if (repeat) return refused(`this repeats a Lesson this session already sent ("${repeat.slice(0, 200)}"); it is kept once.`, "lesson-repeat");
+  // The carrying write cites what the Lesson resolved to: a command named by its text is a C<n> there too.
+  // A rule joined from several messages is carried by its newest part, the one the session state does not hold yet.
+  const newest = body.value.evidence.reduce((best, item) => (Number(item.id.slice(1)) > Number(best.id.slice(1)) ? item : best), body.value.evidence[0]);
+  const cited = body.value.type === "gotcha" ? { ...params, evidence: body.value.evidence[0].id } : body.value.evidence.length > 1 ? { ...params, quote: newest.text, text: undefined } : params;
+  const carrier = body.value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, cited, branch, config);
   if (!carrier.ok) return carrier.answer;
   const event: LessonEvent = dropUndefined({ v: 1, ...body.value, cwd: ctx.cwd, ...(await whereOf((command, args, options) => pi.exec(command, args, options), ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });
   pi.appendEntry(LESSON_ENTRY_TYPE, event);

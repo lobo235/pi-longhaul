@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
-import { machineChange } from "./machine-change.ts";
+import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
 import { withdrawsSomething } from "./store/lift-words.ts";
 import type { ToolContext } from "./tool-context.ts";
 
@@ -73,6 +73,15 @@ export function lessonsWritten(branch: ReadonlyArray<{ type: string; customType?
   return branch.filter((entry) => entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE && writeOfAction((entry.data as { action?: unknown } | undefined)?.action) === write).length;
 }
 
+const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}./%-]+/gu, " ").trim();
+/** The text of a Lesson this session already sent that holds every word of `body`'s, or undefined. */
+export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, body: LessonBody): string | undefined {
+  if (body.action === "obsolete" || !body.text) return undefined;
+  const mine = words(body.text);
+  return branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []))
+    .find((earlier) => earlier.action !== "obsolete" && earlier.type === body.type && earlier.text && words(earlier.text).includes(mine))?.text;
+}
+
 /** The words the user typed in message `ordinal`: a skill block in it is the skill author's text (security.md T2). */
 function userWords(context: ToolContext, ordinal: string): string | undefined {
   const message = context.index.messages.find((candidate) => candidate.ordinal === ordinal);
@@ -81,6 +90,9 @@ function userWords(context: ToolContext, ordinal: string): string | undefined {
 
 type Resolved<T> = { ok: true; value: T } | { ok: false; error: string };
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
+/** `text` with the checkout's own path made relative, and a leading `cd` into it dropped: where it is checked out is this machine's. */
+const repoRelative = (text: string, cwd: string) => text.replace(new RegExp(`${cwd.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[/\\s\`'")])`, "g"), ".").replace(/^cd\s+\.\/?\s*(?:&&|;)\s*/, "").replace(/(^|[\s`'"(=])\.\/(?=[A-Za-z_])/g, "$1");
+
 /** Cut only after the credential check has seen the whole text: a value split by the cut is no longer recognised. */
 const cut = (text: string) => (text.length > EVIDENCE_TEXT_MAX ? `${text.slice(0, EVIDENCE_TEXT_MAX - 1)}…` : text);
 
@@ -99,7 +111,7 @@ const highestId = (records: ErrorRecord[]) =>
  */
 function namedId(id: string, ledger: ToolContext["ledger"]): string {
   if (id === "last command") return ranLast(ledger.commands)?.id ?? id;
-  if (id !== "last error") return id;
+  if (id !== "last error") return /^[CEuq]\d+$/.test(id) ? id : ranLast(ledger.commands.filter((record) => record.command.trim() === id))?.id ?? id;
   const failed = ranLast(ledger.commands.filter((record) => exited(record, false)));
   const hit = failed && highestId(ledger.errors.filter((record) => record.sourceCommand === failed.command));
   return (hit ?? highestId(ledger.errors))?.id ?? id;
@@ -120,6 +132,48 @@ function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boo
   return undefined;
 }
 
+// A lookahead, so every tool name starts its own run: "make lint fails until you pip install mypy" holds two.
+const TOOL_RUN = /\b(?=((?:sudo|doas|pip3?|pipx|python[\d.]*\s+-m\s+pip|uv|npm|pnpm|yarn|bun|go|cargo|gem|bundle|composer|make|brew|apt(?:-get)?|dnf|yum|pacman|apk|nix|nix-env)\s[^`;,()]*))/g;
+/** The commands a gotcha's text shows: its code spans, and any run of words that starts with a tool's name. */
+const commandsIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]).concat([...text.matchAll(TOOL_RUN)].map((match) => match[1].split(/\.(?:\s|$)/)[0].trim()));
+
+/** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
+function gotchaProblem(text: string, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
+  const id = [...text.matchAll(/\b[CEuq]\d+\b/g)].map((match) => match[0]).find((candidate) => evidenceOf(candidate, context, { anyCommand: true, error: true }) || context.index.messages.some((message) => message.ordinal === candidate));
+  if (id) return `a Lesson is read in later sessions, where ${id} means nothing: say what it shows instead.`;
+  const commands = [fix.text, ...commandsIn(text)];
+  const install = commands.map(packageInstall).find(Boolean);
+  if (install) return `installing a tool or package is setup, done once, not a Lesson (\`${install.slice(0, 200)}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`;
+  const change = machineChange(fix.text, cwd, homedir());
+  if (change) return `a gotcha's fix must work from inside the repository; ${fix.id} changes this machine (\`${change.slice(0, 200)}\`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.`;
+  const path = outsidePath(text, cwd, homedir());
+  if (path) return `a gotcha holds for the repository on any machine; \`${path}\` is this machine's. Leave it out, or no Lesson.`;
+  return undefined;
+}
+
+/** Why `named` is not a failure a gotcha can cite, when the record can say: chiefly a pipe that exited 0 (2026-12-10). */
+function notAFailure(named: string, context: ToolContext): string | undefined {
+  const id = namedId(named, context.ledger);
+  if (!/^[CE]\d+$/.test(id)) return undefined;
+  const record = context.ledger.commands.find((candidate) => candidate.id === id);
+  if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} is not in this session's record.`;
+  if (record?.lastExitCode !== 0) return undefined;
+  return /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${id} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${id} exited 0, so it shows no failure.`;
+}
+
+/**
+ * The user's words a rule quotes: one quote, or quotes from several messages joined with … (or ...), each checked on its
+ * own. A rule that binds after the user changed part of it is spread over two messages (2026-12-10).
+ */
+function quotedParts(asked: string, context: ToolContext): Array<{ text: string; ordinal: string }> | undefined {
+  const whole = context.index.resolve(asked);
+  if (whole.ok) return [whole.quote];
+  const pieces = asked.split(/\s*(?:…|\.\.\.)\s*/).filter(Boolean);
+  if (pieces.length < 2) return undefined;
+  const parts = pieces.map((piece) => context.index.resolve(piece));
+  return parts.every((part) => part.ok) ? parts.map((part) => (part as { ok: true; quote: { text: string; ordinal: string } }).quote) : undefined;
+}
+
 function recordBody(params: LessonRequest, context: ToolContext, cwd: string): Resolved<LessonBody> {
   const type = TYPE_OF[params.kind];
   const supersedes = params.supersedes?.trim() || undefined;
@@ -132,18 +186,19 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string): R
     const named = /\bL\d+\b/.exec(text)?.[0];
     if (named) return fail(`a Lesson stands on its own: say what it teaches without naming ${named}, which can be retired later. To replace ${named}, pass \`supersedes: ${named}\`.`);
     const evidence = evidenceOf(evidenceId, context, { failed: true, error: true });
-    if (!evidence) return fail("a gotcha Lesson needs `evidence`: the failure, an E<n> or a C<n> that exited non-zero.");
+    const why = evidence ? undefined : notAFailure(evidenceId, context);
+    if (!evidence) return fail(why?.includes("pipe") ? why : `${why ? `${why.replace(/\.$/, "")}; ` : ""}a gotcha Lesson needs \`evidence\`: the failure, an E<n> or a C<n> that exited non-zero.`);
     const fix = evidenceOf(params.fix?.trim() ?? "", context, { worked: true });
     if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command that worked instead (exit 0).");
-    const change = machineChange(fix.text, cwd, homedir());
-    if (change) return fail(`a gotcha's fix must work from inside the repository; ${fix.id} changes this machine (\`${change.slice(0, 200)}\`). Record the way that works from the repository (an option, a variable, a script in it), or no Lesson.`);
+    const problem = gotchaProblem(text, fix, context, cwd);
+    if (problem) return fail(problem);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
   // A rule: the words the correction itself is verified on, so a rule is only ever the user's.
-  const resolved = context.index.resolve((params.quote ?? params.text ?? "").trim());
-  if (!resolved.ok) return fail("a rule Lesson quotes the user: `quote` must be a substring of one user message, 12+ characters.");
-  const { text: quoted, ordinal } = resolved.quote;
-  return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: [{ id: ordinal, kind: "user", text: quoted }], supersedes } };
+  const parts = quotedParts((params.quote ?? params.text ?? "").trim(), context);
+  if (!parts) return fail("a rule Lesson quotes the user: `quote` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …).");
+  const quoted = parts.map((part) => part.text).join(" … ");
+  return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: parts.map((part) => ({ id: part.ordinal, kind: "user", text: part.text })), supersedes } };
 }
 
 function obsoleteBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {
@@ -178,7 +233,12 @@ export function lessonBodyOf(params: LessonRequest, context: ToolContext, creden
   const texts = [value.text, value.quote, value.fix?.text, ...value.evidence.map((item) => item.text)].filter((text): text is string => text !== undefined);
   const known = credentials();
   if (texts.some((text) => text === REDACTED_VALUE || scrubCredentials(text, known).redacted > 0)) return fail("the Lesson or its evidence carries a credential; a Lesson is kept beyond this session, so it is never sent.");
-  return { ok: true, value: { ...value, evidence: value.evidence.map((item) => ({ ...item, text: cut(item.text) })), ...(value.fix ? { fix: { ...value.fix, text: cut(value.fix.text) } } : {}) } };
+  const command = (text: string) => cut(repoRelative(text, cwd));
+  return { ok: true, value: {
+    ...value, ...(value.type === "gotcha" && value.text ? { text: repoRelative(value.text, cwd) } : {}),
+    evidence: value.evidence.map((item) => ({ ...item, text: item.kind === "command" ? command(item.text) : cut(item.text) })),
+    ...(value.fix ? { fix: { ...value.fix, text: command(value.fix.text) } } : {}),
+  } };
 }
 
 type Exec = (command: string, args: string[], options: { cwd: string; timeout: number; signal?: AbortSignal }) => Promise<{ stdout: string; code: number }>;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { machineChange } from "./machine-change.ts";
+import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
 
 const CWD = "/work/example";
 const HOME = "/home/someone";
@@ -25,6 +25,8 @@ test("a command that changes the machine outside the repository is named; one th
     ["a global git setting", "git config --global core.autocrlf false", "git config --global core.autocrlf false"],
     ["a script piped from the network into a shell", "curl -fsSL https://example.com/install.sh | sh", "curl -fsSL https://example.com/install.sh | sh"],
     ["an environment assignment does not hide the command", "GOBIN=/usr/local/bin go install ./cmd/linkcheck", "GOBIN=/usr/local/bin go install ./cmd/linkcheck"],
+    ["a nix profile install", "nix profile install nixpkgs#mypy", "nix profile install nixpkgs#mypy"],
+    ["a nix-env install", "nix-env -iA nixpkgs.staticcheck", "nix-env -iA nixpkgs.staticcheck"],
     ["a variable on the command line", "make test PYTHON=python3", undefined],
     ["an environment variable for one run", "INVENTORY_DB=:memory: python3 -m unittest discover -s tests", undefined],
     ["generate, then test", "go generate ./... && go test ./...", undefined],
@@ -35,6 +37,43 @@ test("a command that changes the machine outside the repository is named; one th
     ["a virtual environment in the repository", "python3 -m venv .venv && .venv/bin/pip install pytest", undefined],
     ["reading the home directory", "cat ~/.bashrc && ls /usr/local/bin", undefined],
     ["a copy within the repository", "mkdir -p build && cp testdata/a.golden build/", undefined],
+    ["a tool for one command through nix", "nix shell nixpkgs#mypy -c make typecheck && nix-shell -p staticcheck --run 'staticcheck ./...'", undefined],
   ];
   for (const [name, command, expected] of cases) assert.equal(machineChange(command, CWD, HOME), expected, name);
+});
+
+test("an install of a named package or tool is found wherever it lands; installing from the repository's own lockfile or manifest, or running a tool without installing it, is not (table)", () => {
+  const cases: Array<[string, string, string | undefined]> = [
+    // Seen in use (2026-12-10): "make lint fails until `go install …staticcheck@v0.8.2`" -- done once, it holds for every later session.
+    ["a go install", "go install honnef.co/go/tools/cmd/staticcheck@v0.8.2", "go install honnef.co/go/tools/cmd/staticcheck@v0.8.2"],
+    ["a pip install into the repository's venv", ". .venv/bin/activate && pip -q install mypy", "pip -q install mypy"],
+    ["a venv pip by path", ".venv/bin/pip install mypy==1.20.2", ".venv/bin/pip install mypy==1.20.2"],
+    ["a project dependency added", "npm install left-pad", "npm install left-pad"],
+    ["yarn add", "yarn add -D vitest", "yarn add -D vitest"],
+    ["uv add and uv tool install", "uv add requests; uv tool install ruff", "uv add requests"],
+    ["go get", "go get golang.org/x/text@latest", "go get golang.org/x/text@latest"],
+    ["cargo install", "cargo install ripgrep", "cargo install ripgrep"],
+    ["make install", "make install PREFIX=$HOME/.local", "make install PREFIX=$HOME/.local"],
+    ["the lockfile, with a flag", "npm ci --legacy-peer-deps", undefined],
+    ["the manifest, no package named", "npm install --legacy-peer-deps && npm i", undefined],
+    ["requirements, into the venv", ".venv/bin/pip install -r requirements.txt", undefined],
+    ["the project itself, editable", ".venv/bin/pip install -e .", undefined],
+    ["sync and download", "uv sync && go mod download && poetry install && bundle install", undefined],
+    ["a tool run without installing it", "go run honnef.co/go/tools/cmd/staticcheck@latest ./... && npx prettier --check . && nix shell nixpkgs#mypy -c mypy inventory", undefined],
+  ];
+  for (const [name, command, expected] of cases) assert.equal(packageInstall(command), expected, name);
+});
+
+test("a path outside the repository, /tmp and /dev named in prose is found; URLs, repository paths and relative paths are not (table)", () => {
+  const cases: Array<[string, string, string | undefined]> = [
+    // Seen in use (2026-12-10): "the make targets only work because ~/.local/bin holds shims" -- this machine, not the repository.
+    ["the home bin directory", "the make targets only work because ~/.local/bin holds shims (python, mypy)", "~/.local/bin"],
+    ["a system directory in code", "there is no `python`, only `/usr/bin/python3`", "/usr/bin/python3"],
+    ["$HOME", "reads $HOME/.config/inventory.toml first", "$HOME/.config/inventory.toml"],
+    ["a URL is not a path", "see https://example.com/usr/share/doc for the format", undefined],
+    ["a repository path", "regenerate internal/links/testdata/sample.golden with `go generate ./...`", undefined],
+    ["an absolute path inside the repository", "the file /work/example/testdata/a.golden is generated", undefined],
+    ["/tmp", "the tests write /tmp/inventory-test.db and leave it behind", undefined],
+  ];
+  for (const [name, text, expected] of cases) assert.equal(outsidePath(text, CWD, HOME), expected, name);
 });
