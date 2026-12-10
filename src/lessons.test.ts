@@ -2045,3 +2045,20 @@ test("a cited run whose command says pipe is no pipe: the refusal still says a g
   const result = (await exec(tool, { kind: "dead-end", text: "the pipeline needs the lock first", evidence: "last command", fix: "C1", lesson: true }, ctx)).content[0].text;
   assert.match(result, /^not remembered: C1 \(`npm run pipeline`\) exited 0, so it shows no failure; a gotcha Lesson needs `evidence`/, result);
 });
+
+test("a fix that carries a span credential is refused as one before any check that would quote it (review SEC-004)", async () => {
+  const branch = chain([
+    userEntry("m1", "seed the db"),
+    assistantEntry("a1", "read it", [{ name: "bash", arguments: { command: "cat deploy/app.env" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "DB_PASSWORD=Summer2024x", false),
+    assistantEntry("a2", "test", [{ name: "bash", arguments: { command: "npm test" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "1 failing\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "./bin/seed --db Summer2024x" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "seeded", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = (await exec(tool, { kind: "dead-end", text: "an unrelated note about caching", evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: C3 \(the fix\) carries a credential/, result);
+  assert.doesNotMatch(result, /Summer2024x/);
+  assert.deepEqual(sent(emitted), []);
+});

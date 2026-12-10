@@ -30,8 +30,10 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - **A Lesson call no longer rescans the whole branch.** Its credential check reads the branch's credentials once and
   then only what was appended since, so a session of a gigabyte stops pausing about 30 seconds on every Lesson call.
 - **A carried run is redacted again when it is read back**, as a new run and a carried error already were: the
-  ledger in a compaction entry comes from the transcript, which is untrusted, so a command that carries a credential
-  is `<redacted>` there too, and a refusal never offers or echoes it.
+  ledger in a compaction entry comes from the transcript, which is untrusted, so a command or tool call that carries
+  a credential is `<redacted>` there too, by the same test a new one gets, and a refusal never offers or echoes it. A
+  gotcha whose failure or fix carries one of the span's credentials is refused as such first, before any check that
+  quotes the run.
 
 ## [v1.7.0] - 2026-12-10
 

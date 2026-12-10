@@ -156,8 +156,9 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     const fixNamed = params.fix?.trim() ?? "";
     const fix = evidenceOf(fixNamed, context, { worked: true });
     if (!fix) return fail(`${notAFix(fixNamed, context)}a gotcha Lesson needs \`fix\`: the C<n> of the command or tool call that worked instead (exit 0, no error).${citable(context, "fix", checks.carries)}`);
-    // A run the ledger redacted is never sent; say so before any check that would read `<redacted>` as words.
-    const redacted = ([[evidence, "the evidence"], [fix, "the fix"]] as const).find(([item]) => item.text === REDACTED_VALUE);
+    // A run the ledger redacted, or one that carries a span credential, is never sent: say so before any check that
+    // would read `<redacted>` as words or quote the run.
+    const redacted = ([[evidence, "the evidence"], [fix, "the fix"]] as const).find(([item]) => item.text === REDACTED_VALUE || checks.carries?.(item.text));
     if (redacted) return fail(`${redacted[0].id} (${redacted[1]}) ${CREDENTIAL_REFUSAL}`);
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);

@@ -22,7 +22,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { mergeRuns, rankCommands, sortById } from "./handoff-commands.ts";
 import { mergeErrors, rankErrors, sortErrorsById } from "./handoff-errors.ts";
-import { observeEvents } from "./handoff-observe.ts";
+import { observeEvents, redactToolRun } from "./handoff-observe.ts";
 import { renderExactHalf } from "./handoff-render.ts";
 
 export interface CommandRecord {
@@ -161,7 +161,8 @@ export function collectHandoff({ branchEntries, messages, turnPrefixMessages = [
   const pass = branchEntries.filter((entry) => entry.type === "compaction").length + 1;
   const carried = carriedDetails(branchEntries);
   const observed = observeEvents([...messages, ...turnPrefixMessages]);
-  const commands = mergeRuns(carried.commands, observed.runs, pass);
+  // A carried tool call gets a new one's test again (the transcript is untrusted); mergeRuns redacts carried commands.
+  const commands = mergeRuns(carried.commands.map((record) => (record.tool ? { ...record, command: redactToolRun(record.command) } : record)), observed.runs, pass);
   const errors = mergeErrors(carried.errors, observed.errors, observed.runs, pass);
   return { pass, commands, errors };
 }

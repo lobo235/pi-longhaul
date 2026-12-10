@@ -53,3 +53,8 @@ test("liveLedger: a carried run is redacted again when it is read back, as a new
   const ledger = liveLedger(chain([userEntry("m1", "deploy"), compactionEntry("c1", details)]));
   assert.deepEqual(ledger.commands.map((record) => [record.id, record.command]), [["C1", "<redacted>"]]);
 });
+
+test("liveLedger: a carried tool call is redacted again by the test a new tool call gets, not only the command one (review SEC-005)", () => {
+  const details = { compactor: "state", state: {}, caps: {}, ledger: { commands: [{ id: "C1", command: 'wiki_write {"cookie":"s3ss10nV4lue"}', tool: true, lastExitCode: 0, runs: 1, failedThenSucceeded: false, lastSeenPass: 1 }], errors: [] }, narrative: {}, readFiles: [], modifiedFiles: [] };
+  assert.deepEqual(liveLedger(chain([userEntry("m1", "write it"), compactionEntry("c1", details)])).commands.map((record) => record.command), ["<redacted>"]);
+});
