@@ -96,7 +96,7 @@ export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: stri
   // The change itself was not followed by one: it is compared too (the same supersede sent twice).
   // A supersede repeats only the same supersede: one narrowing a rule this session sent quotes part of it (code review).
   const comparable = (earlier: Partial<LessonBody>) => body.action !== "supersede" || (earlier.action === "supersede" && earlier.supersedes === body.supersedes);
-  return sentHere.slice(Math.max(lastChange, 0)).find((earlier) => comparable(earlier) && earlier.type === body.type && earlier.text && words(earlier.text).includes(mine))?.text;
+  return sentHere.slice(Math.max(lastChange, 0)).find((earlier) => comparable(earlier) && earlier.type === body.type && earlier.text && ` ${words(earlier.text)} `.includes(` ${mine} `) && !addsLimit(earlier.text, mine))?.text;
 }
 
 /**
@@ -213,7 +213,7 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     const headingSpans = [...groups.values()].flatMap((group) => group.headings);
     const pieces: Array<{ at: number; part: QuotedPart }> = [
       ...[...groups.values()].map((group) => ({ at: group.headings[0].start, part: { ordinal: entry, text: [...group.headings, ...group.items].map(textAt).join(" › "), words: group.items.map(wordsAt) } })),
-      ...plain.filter((span) => !headingSpans.some((heading) => span.start >= heading.start && span.end <= heading.end))
+      ...plain.filter((span) => !headingSpans.some((heading) => span.start < heading.end && span.end > heading.start))
         .map((span) => ({ at: span.start, part: { ordinal: entry, text: textAt(span), words: [wordsAt(span)] } })),
     ];
     return pieces.sort((left, right) => left.at - right.at).map((piece) => piece.part);
@@ -425,7 +425,8 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
   // Kept only inside one piece: across the … between two, "never … force-push to main" is not the guard (SEC-017).
   // and inside one sentence or part of it: widened, "…now or never. Force-push to main…" is not the guard either.
   const units = pieces.flatMap((piece) => partsOf(piece));
-  const missing = parts.filter((part) => !units.some((unit) => within(unit, part)));
+  // A unit that withdraws the part by name ("forget the never-deploy-on-Fridays rule") holds its words, not the part.
+  const missing = parts.filter((part) => !units.some((unit) => within(unit, part) && !liftNamesRule(unit, part)));
   return { touched: missing.filter((part) => touches(part, said)), untouched: missing.filter((part) => !touches(part, said)) };
 }
 // A guard leaves only when the model, asked, leaves it out: word overlap cannot tell "force-push to feature branches is
@@ -626,7 +627,7 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
   const { touched, untouched } = droppedParts(oldParts.filter((part) => !withdrawn.includes(part)), pieces, said);
   const unnamed = touched.filter((part) => !asked(part));
   if (!decided.length && !spoken.length && !against.length && !negated.length && !stuck.length && !untouched.length && !unnamed.length) return undefined;
-  const answered = [...touched, ...untouched].filter((part) => withdrawal.has(part) && named(`keep:${part}`)).map((part) => `drop:${part}`);
+  const answered = touched.filter((part) => withdrawal.has(part) && named(`keep:${part}`)).map((part) => `drop:${part}`);
   const listed = (list: string[]) => list.map((part) => `"${part.slice(0, 160)}"`).join(" and ");
   const words = (list: string[], from: ReadonlySet<string> = said) => [...new Set(list.flatMap((part) => sharedWords(part, from)))].filter((word, _, all) => !all.some((other) => other !== word && other.split("-").includes(word))).slice(0, 6).join(", ");
   const g = (list: string[]) => (list.length > 1 ? { it: "them", they: "they", holds: "hold", is: "are" } : { it: "it", they: "it", holds: "holds", is: "is" });

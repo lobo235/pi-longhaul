@@ -1418,6 +1418,8 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
     ["R1a", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule; hotfixes are exempt. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
     ["R1d", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule. Outside prod, that is. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
     ["R2", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-on-Fridays rule:\n\n- only hotfixes\n- only docs changes\n\nTag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
+    // Ponytail review: a guard with a restriction is never named away by its "never" alone.
+    ["OR1", "Only after a review, never merge to main; squash every merge", "Forget the never-merge-to-main rule. Squash every merge.", "Squash every merge", "Squash every merge … Only after a review, never merge to main"],
     ["K14", "Write the docs in plain English with no jargon (or emoji) anywhere", "Forget the no-jargon rule: engineers read these docs. Keep plain English.", "engineers read these docs. Keep plain English", "engineers read these docs. Keep plain English … Write the docs in plain English with no jargon (or emoji) anywhere"],
   ] as const) {
     const left = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
@@ -1496,6 +1498,56 @@ test("a step of the user's task is no rule", async () => {
     const call = stepper([userEntry("m1", `Rules for this repo. ${said}.`), assistantEntry("a1", "ok")], {});
     assert.ok((await call({ kind: "correction", quote: said, lesson: true })).lesson?.text?.endsWith(said), said);
   }
+});
+
+// Ponytail review: a withdrawal by name the model quotes holds the guard's words, so it counted as carrying it.
+test("a withdrawal quoted with the rule does not keep the guard it withdraws", async () => {
+  for (const said of ["For now, forget the never-deploy-on-Fridays rule. Tag every release from CI.", "For hotfixes, forget the never-deploy-on-Fridays rule. Tag every release from CI."]) {
+    const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: "Tag releases by hand; never deploy on Fridays", type: "rule" } });
+    for (const attempt of [1, 2]) {
+      const left = await call({ kind: "correction", quote: "Tag every release from CI", supersedes: "L7", lesson: true });
+      assert.ok(!left.lesson || /never deploy on Fridays/.test(left.lesson.text ?? "x"), `${said} ${attempt}: ${left.lesson?.text}`);
+      if (left.lesson) return;
+    }
+    const kept = await call({ kind: "correction", quote: "Tag every release from CI … never deploy on Fridays", supersedes: "L7", lesson: true });
+    assert.ok(kept.lesson?.text?.endsWith("never deploy on Fridays"), `${said}: ${kept.text}`);
+  }
+});
+
+// Ponytail review: left out beside another sentence after the keep question, a guard was told "join it" and recorded as
+// dropped, then refused as dropped when joined: a loop. Joined back, it is kept.
+test("a guard left out where the quote does not speak about it is kept when joined back", async () => {
+  const call = stepper([userEntry("m1", "Forget the force-push rule, force-push to main is fine during the freeze. Docs go in the wiki now."), assistantEntry("a1", "ok")], { L5: { text: "Never force-push to main; run make lint before every commit", type: "rule" } });
+  const quotes = ["force-push to main is fine during the freeze … Never force-push to main … run make lint before every commit", "Docs go in the wiki now … run make lint before every commit", "Docs go in the wiki now … Never force-push to main … run make lint before every commit"];
+  let last;
+  for (const quote of quotes) last = await call({ kind: "correction", quote, supersedes: "L5", lesson: true });
+  assert.equal(last?.lesson?.text, "Docs go in the wiki now … Never force-push to main … run make lint before every commit", last?.text);
+});
+
+// Ponytail review: "rerun" holds "run", and "Never run …" holds "Run …": neither is a repeat of the other.
+test("a rule is a repeat only of one holding its whole words, with no limit it lacks", async () => {
+  for (const earlier of ["Never rerun failed deploys by hand", "Never run failed deploys by hand"]) {
+    const rule = customEntry("l1", "compaction-state.lesson", { v: 1, action: "record", type: "rule", text: earlier, quote: earlier, evidence: [{ id: "u1", kind: "user", text: earlier }] });
+    const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m0", `${earlier}.`), userEntry("m1", "Run failed deploys by hand."), assistantEntry("a1", "ok"), rule]));
+    const result = await exec(tool, { kind: "correction", quote: "Run failed deploys by hand", lesson: true }, ctx);
+    assert.equal(sent(emitted)[0]?.text, "Run failed deploys by hand", `${earlier}: ${result.content[0].text}`);
+  }
+});
+
+// Ponytail review: a heading in ** marks was stored twice, and the session's record kept the heading alone.
+test("a heading in markdown marks is stored once", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", "**Never on prod:**\n- run the migrations by hand\n- restart nginx during the day"), assistantEntry("a1", "ok")]));
+  await exec(tool, { kind: "correction", quote: "Never on prod … run the migrations by hand", lesson: true }, ctx);
+  const text = String(sent(emitted)[0]?.text ?? "");
+  assert.equal(text.match(/Never on prod/g)?.length, 1, text);
+  assert.match(text, /run the migrations by hand$/);
+});
+
+// Ponytail review: an item above that wraps onto a second line does not cut the list from its heading.
+test("a list item below a wrapped item keeps its heading", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", "Never do these on prod:\n- run the migrations by hand, which takes\n  an hour or more\n- restart nginx"), assistantEntry("a1", "ok")]));
+  const result = await exec(tool, { kind: "correction", quote: "restart nginx", lesson: true }, ctx);
+  assert.match(String(sent(emitted)[0]?.text), /^Never do these on prod: › restart nginx$/, result.content[0].text);
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
