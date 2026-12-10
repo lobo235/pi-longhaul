@@ -287,12 +287,17 @@ none. A guard (`never …`, `don’t …`) or a limit
 (`only …`, `unless …`, `after a review`) is never decided on shared words: it leaves only by that two-way question, by
 the user's words withdrawing it, or by a lift, so a model that
 answers it wrongly keeps a guard beside words that contradict it ("no jargon" beside "jargon is fine"), the failure
-chosen over dropping a guard the user never withdrew. A guard counts as spoken about only on two shared words, or its
+chosen over dropping a guard the user never withdrew. A guard the user's message withdraws by name and their quoted
+words mostly restate, carried anyway, is put to that question with the user's withdrawing words, even when it was asked
+about before in the other direction; sent again, it is kept. A guard counts as spoken about only on two shared words, or its
 one; a hyphenated word counts once however either side spelled it (`force-push`, `force push`). A piece of the quote
 that is a slice of the old rule, even from the user's own earlier message, is a carry: it becomes the old rule's whole
 parts it overlaps, in their words, so "deploy on Fridays without the on-call" from the user's story keeps the old
 rule's "Never". Unless the user's sentence around the slice adds a `never` or a limit those parts lack ("Never push to
-main directly for hotfixes anymore" against "Push to main directly for hotfixes"): then it is their new words. The quote must
+main directly for hotfixes anymore" against "Push to main directly for hotfixes"): then it is their new words; a
+sentence the old rule holds whole adds none (the "no" of its other clause is that clause's). The new words come from
+no user message older than those of the rule replaced, when this session sent it: what such a message said, the old
+rule holds or a later message changed. The quote must
 hold words of the user's that change the rule, and only those are its `quote` and evidence. A part counts as kept only
 inside one sentence or part of one piece of the quote, never across a `…`, and a part a refusal said still holds
 earns no drop later. A

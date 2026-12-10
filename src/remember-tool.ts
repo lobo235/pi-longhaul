@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
+import { asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -171,7 +171,7 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
     return rejection?.code === "lesson-drops" && rejection.target === target && Array.isArray(rejection.named) ? rejection.named.map(String) : [];
   });
   const confirmed = (target: string, clauses: readonly string[]) => { const seen = namedBefore(target); return clauses.every((clause) => seen.includes(clause)); };
-  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed });
+  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed, sentFrom: (text) => sentFrom(branch, text) });
   if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target, ...(body.named && { named: body.named }) } } } : refused(body.error, "lesson");
   const value = body.value;
   const repeat = repeatOf(branch, value);

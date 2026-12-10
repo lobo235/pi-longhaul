@@ -43,7 +43,11 @@ entries and log event types. Rendered state text, prompt wording and section lay
   (`only …`, `unless …`) leaves only by that question, by the user's words withdrawing it, or by a lift, never on
   shared words, so one the user did not withdraw is not lost to one incidental word. A slice of the old rule quoted
   from the user's words is carried as the old rule's whole parts, its "never" included, unless the user's sentence
-  around it adds a `never` or a limit of its own. A part is never split at a comma, a colon or
+  around it adds a `never` or a limit of its own (a sentence the old rule holds whole adds none). A superseding rule's
+  new words come from no message older than the words of the rule it replaces, when this session sent it, so an old
+  clause cannot come back as new words beside the change that replaced it. A guard the user's message withdraws by
+  name, carried back anyway, is put to the question with their words. A clause after `; and` is stored without its
+  `and`. A part is never split at a comma, a colon or
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
   supersede that only repeats the old rule is refused. `quote` and the evidence are the
   user's new words alone. A listener that does not answer turns the check off.

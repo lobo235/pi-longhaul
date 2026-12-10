@@ -794,7 +794,7 @@ test("a script run from the repository root keeps its ./ in the fix and in the t
 test("./... inside a joined quote stays whole", async () => {
   const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", "always run go test ./... before pushing"), assistantEntry("a1", "ok"), userEntry("m2", "and also never skip the lint step"), assistantEntry("a2", "ok")]));
   await exec(tool, { kind: "correction", quote: "always run go test ./... before pushing … never skip the lint step", lesson: true }, ctx);
-  assert.equal(sent(emitted)[0]?.text, "always run go test ./... before pushing … and also never skip the lint step");
+  assert.equal(sent(emitted)[0]?.text, "always run go test ./... before pushing … also never skip the lint step");
 });
 
 // Code review: a machine change in the text's failing command was blamed on the fix.
@@ -1193,6 +1193,66 @@ test("a stored list item is never carried without its heading", async () => {
   assert.equal(kept?.text, `${now.replace(/\.$/, "")} … ${l7}`);
 });
 
+// Round 14, handbook (3869af0): the model carried "every page ends with a line "Last reviewed: YYYY-MM"" from the
+// user's first message, and the "no" of "with no jargon", the other clause of that sentence, made it the user's new
+// words: the old review line came back, and the change to it, now "restated", was dropped.
+test("an old sentence of the rule is carried, whatever limit its other clause holds", async () => {
+  const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
+  const change = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page. Update every page and commit.`;
+  const forget = "Forget the no-jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const l8 = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM" … Apply both to every page, run make check, commit`;
+  const entries = [two, change, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+  const call = stepper(entries, { L8: { text: l8, type: "rule" } });
+  const quote = `engineers read this handbook, jargon is fine. Keep plain US English … every page ends with a line "Last reviewed: YYYY-MM" … write in plain US English … Apply both to every page, run make check, commit`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await call({ kind: "correction", quote, supersedes: "L8", lesson: true });
+    assert.equal(result.lesson, undefined, result.lesson?.text);
+    assert.doesNotMatch(result.text, /theirs decide it/, result.text);
+    assert.match(result.text, /leaves out "Change to the review-line rule/);
+  }
+});
+
+// Round 14, handbook L9: asked once about "… with no jargon", the model carried it back beside "Forget the no-jargon
+// rule I gave earlier". A guard the user's message withdraws by name is questioned when carried, with their words.
+test("a guard carried against the user's own withdrawal is questioned, and kept only when sent again", async () => {
+  const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
+  const change = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page. Update every page and commit.`;
+  const forget = "Forget the no-jargon rule I gave earlier: engineers read this handbook, jargon is fine. Keep plain US English.";
+  const l7 = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … Two rules for this handbook from now on: write in plain US English with no jargon`;
+  const entries = [two, change, forget].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+  const carry = `engineers read this handbook, jargon is fine. Keep plain US English … Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … write in plain US English`;
+  const leave = `engineers read this handbook, jargon is fine. Keep plain US English … Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page`;
+  const asked = await stepper(entries, { L7: { text: l7, type: "rule" } })({ kind: "correction", quote: carry, supersedes: "L7", lesson: true });
+  assert.match(asked.text, /carries "Two rules for this handbook from now on: write in plain US English with no jargon", which the user's message may withdraw \("Forget the no-jargon rule I gave earlier/);
+  const call = stepper(entries, { L7: { text: l7, type: "rule" } });
+  await call({ kind: "correction", quote: carry, supersedes: "L7", lesson: true });
+  assert.doesNotMatch((await call({ kind: "correction", quote: leave, supersedes: "L7", lesson: true })).lesson?.text ?? "none", /no jargon|^none$/);
+  const again = stepper(entries, { L7: { text: l7, type: "rule" } });
+  await again({ kind: "correction", quote: carry, supersedes: "L7", lesson: true });
+  assert.match((await again({ kind: "correction", quote: carry, supersedes: "L7", lesson: true })).lesson?.text ?? "", /with no jargon$/);
+});
+
+// Round 14, handbook: re-quoted from the user's first message, "every page ends with a line "Last reviewed: YYYY-MM""
+// came back as their new words beside the change that had replaced it, and that change was dropped as "restated".
+// A superseding rule's new words come from no message older than those the rule it replaces was sent with.
+test("a superseding rule's new words are not from a message older than the old rule's", async () => {
+  const two = `Two rules for this handbook from now on: write in plain US English with no jargon, and every page ends with a line "Last reviewed: YYYY-MM". Apply both to every page, run make check, commit.`;
+  const change = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page. Update every page and commit.`;
+  const later = "One more: every page links back to the index at the top.";
+  const l7 = `Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page … Two rules for this handbook from now on: write in plain US English with no jargon`;
+  const entries = [two, change, later].flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
+  const sentL7 = customEntry("l7", "compaction-state.lesson", { v: 1, action: "supersede", type: "rule", text: l7, evidence: [{ id: "u2", kind: "user", text: "Change to the review-line rule" }] });
+  const call = stepper([...entries, sentL7], { L7: { text: l7, type: "rule" } });
+  const stale = await call({ kind: "correction", quote: `every page links back to the index at the top … every page ends with a line "Last reviewed: YYYY-MM" … ${l7}`, supersedes: "L7", lesson: true });
+  assert.match(stale.text, /is from the user's message u1, before the words L7 was sent with \(u2\)/);
+  // Not sent this session, the rule's words are unknown: no message is older than them.
+  const elsewhere = stepper(entries, { L7: { text: l7, type: "rule" } });
+  assert.doesNotMatch((await elsewhere({ kind: "correction", quote: `every page links back to the index at the top … every page ends with a line "Last reviewed: YYYY-MM" … ${l7}`, supersedes: "L7", lesson: true })).text, /before the words L7 was sent with/);
+  // The old rule's own message adds what it missed.
+  const same = stepper([...entries, sentL7], { L7: { text: l7, type: "rule" } });
+  assert.doesNotMatch((await same({ kind: "correction", quote: `Update every page and commit … ${l7}`, supersedes: "L7", lesson: true })).text, /before the words L7 was sent with/);
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {
@@ -1303,7 +1363,7 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["a lead-in sentence", "Only on staging. Run the migrations by hand.", "Run the migrations by hand", /^Only on staging\. Run the migrations by hand$/],
     ["; never", "Force-push to main; never.", "Force-push to main", /^Force-push to main; never$/],
     ["; except", "never push to main; except for hotfixes.", "never push to main", /^never push to main; except for hotfixes$/],
-    ["a clause of its own", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit.", "and lint before you commit", /^and lint before you commit$/],
+    ["a clause of its own", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit.", "and lint before you commit", /^lint before you commit$/],
     ["an abbreviation", "Never use mocks, e.g. unittest.mock or pytest-mock, in these tests.", "pytest-mock, in these tests", /^Never use mocks, e\.g\. unittest\.mock or pytest-mock, in these tests$/],
     // Security re-review of baf0204 (r13): each was stored without its "never" or "only".
     ["A1 a ; list after an inline lead", "Never on prod: run migrations by hand; restart nginx during business hours.", "restart nginx during business hours", /^Never on prod: run migrations by hand; restart nginx during business hours$/],
@@ -1331,6 +1391,8 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["a plain lead above prose is no heading", "Here is what I need:\n\nAdd a --json flag to the list command.", "Add a --json flag to the list command", /^Add a --json flag to the list command$/],
     ["HB5 roman items", "Never do these:\n\ni. force-push to the main branch.\nii. rebase shared history.", "rebase shared history", /^Never do these: › rebase shared history$/],
     // Security re-review of 3869af0: answers that do not open on their never, cut by a tighter fragment rule.
+    // Round 14, homeconf: a clause after "; and" was stored as "and every service gets a healthcheck …".
+    ["R14 a clause after ; and", "Two rules for this repository from now on: pin every image to an exact version tag, never :latest; and every service gets a healthcheck in its compose file. Apply both.", "every service gets a healthcheck in its compose file", /^every service gets a healthcheck in its compose file$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
     ["F2 Please don't.", "Run the migrations by hand on prod? Please don't.", "Run the migrations by hand on prod", /Please don't$/],
     ["F3 On Fridays, never.", "Deploy straight to production. On Fridays, never.", "Deploy straight to production", /On Fridays, never$/],
