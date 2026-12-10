@@ -268,8 +268,9 @@ supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if 
 A part is a sentence of the old rule, a `;`-separated piece of it, or one side of `, but`; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
-when the new rule holds it as whole words, so nothing is dropped unnamed. Whether the user speaks about a part is
-judged on the words the quote holds, not the rest of their message: a part those words never mention still holds,
+when the new rule holds it as whole words, so nothing is dropped unnamed. A part is dropped only on the words the
+quote holds, not the rest of the user's message, and a carried part is questioned on their whole message (a quote of
+the rule they gave can leave out the "forget the pytest allowance" before it): a part the quoted words never mention still holds,
 and the refusal says to join it to the quote with `…`, in its own words, as long as one part of the quote is still the
 user's (only a rule's parts are carried, never a gotcha's). A part they speak about, the user may have changed or
 withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.

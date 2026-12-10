@@ -304,7 +304,9 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   if (slice) return fail(`"${slice.text.slice(0, 160)}" repeats a slice of ${supersedes}: quote a whole part of it${whole ? ` ("${whole.slice(0, 160)}")` : ""}, or the user's own words around it.`);
   const fresh = parts.filter((part) => part.ordinal && !repeated(part));
   if (oldRule && !fresh.length) return fail(`your quote only repeats ${supersedes}: quote the user's words that change it, or there is nothing to supersede.`);
-  const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal || repeated(part)), fresh, quoted, checks);
+  // A carry is questioned on everything the user's messages say (round 10); a drop is allowed only on the words quoted.
+  const heard = new Set(fresh.flatMap((part) => [...meaningWords(userWords(context, part.ordinal!) ?? part.text)]));
+  const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal || repeated(part)), fresh, heard, quoted, checks);
   if (refusal) return refusal;
   // The quote and the evidence are the user's new words alone; carried parts are in `text`, for the listener to compare.
   return { ok: true, value: { action, type, text: quoted, quote: fresh.map((part) => part.text).join(" … "), evidence: fresh.map((part) => ({ id: part.ordinal!, kind: "user" as const, text: part.text })), supersedes } };
@@ -317,20 +319,20 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
  * mention must be carried. One they speak about is the model's to decide, once a refusal has named it: left out, it
  * is dropped; carried, it is kept.
  */
-function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], quoted: string, checks: RuleChecks): Resolved<LessonBody> | undefined {
+function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, quoted: string, checks: RuleChecks): Resolved<LessonBody> | undefined {
   const said = meaningWords(fresh.map((part) => part.text).join(" "));
   const named = (part: string) => checks.confirmed?.(target, [part]) ?? false;
-  const spoken = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)) && !named(part) && sharedWords(part, said).length >= Math.min(2, meaningWords(part).size));
+  const spoken = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)) && !named(part) && sharedWords(part, heard).length >= Math.min(2, meaningWords(part).size));
   const { touched, untouched } = droppedParts(oldParts, quoted, said);
   const unnamed = touched.filter((part) => !named(part));
   if (!spoken.length && !untouched.length && !unnamed.length) return undefined;
   const listed = (list: string[]) => list.map((part) => `"${part.slice(0, 160)}"`).join(" and ");
-  const words = (list: string[]) => [...new Set(list.flatMap((part) => sharedWords(part, said)))].slice(0, 6).join(", ");
+  const words = (list: string[], from: ReadonlySet<string> = said) => [...new Set(list.flatMap((part) => sharedWords(part, from)))].slice(0, 6).join(", ");
   const g = (list: string[]) => (list.length > 1 ? { it: "them", they: "they", holds: "hold", is: "are" } : { it: "it", they: "it", holds: "holds", is: "is" });
   const sentences = [
     untouched.length && `Your quote leaves out ${listed(untouched)}, and the user's quoted words do not mention ${g(untouched).it}, so ${g(untouched).they} still ${g(untouched).holds}: join ${g(untouched).it} to your quote with …, in ${target}'s words, or quote the user's words that change ${g(untouched).it}.`,
     unnamed.length && `Your quote leaves out ${listed(unnamed)}, which the user's quoted words speak about (${words(unnamed)}): if the user changed or withdrew ${g(unnamed).it}, leave ${g(unnamed).it} out and ${g(unnamed).they} ${g(unnamed).is} dropped on your next call; if ${g(unnamed).they} still ${g(unnamed).holds}, join ${g(unnamed).it} with … in ${target}'s words.`,
-    spoken.length && `Your quote carries ${listed(spoken)}, which the user's quoted words speak about (${words(spoken)}): if the user changed or withdrew ${g(spoken).it}, leave ${g(spoken).it} out and ${g(spoken).they} ${g(spoken).is} dropped; if ${g(spoken).they} still ${g(spoken).holds} as written, send ${g(spoken).it} again and ${g(spoken).they} ${g(spoken).is} kept.`,
+    spoken.length && `Your quote carries ${listed(spoken)}, which the user's words speak about (${words(spoken, heard)}): if the user changed or withdrew ${g(spoken).it}, leave ${g(spoken).it} out and ${g(spoken).they} ${g(spoken).is} dropped; if ${g(spoken).they} still ${g(spoken).holds} as written, send ${g(spoken).it} again and ${g(spoken).they} ${g(spoken).is} kept.`,
   ].filter(Boolean);
   return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...untouched, ...unnamed, ...spoken] };
 }

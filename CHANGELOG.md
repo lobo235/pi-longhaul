@@ -34,7 +34,7 @@ entries and log event types. Rendered state text, prompt wording and section lay
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
   `longhaul:lesson-text` question, and refuses a new rule that leaves out a part of the old one (a sentence, a
   `;`-separated piece, a side of `, but`) without naming it first. A part the user's quoted words never mention
-  must be joined back with `…`, in its own words. One they speak about is named, left out or carried, and the next
+  must be joined back with `…`, in its own words. One they speak about (a carried one: anywhere in their message) is named, left out or carried, and the next
   call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
   it ("no jargon … jargon is fine") is put to the model before it goes. A part is never split at a comma, a colon or
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
