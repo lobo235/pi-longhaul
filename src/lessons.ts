@@ -148,19 +148,22 @@ function wholeParts(parts: readonly string[], text: string): boolean {
  */
 function negationLeftOut(part: QuotedPart, context: ToolContext): { word: string; sentence: string } | undefined {
   const message = part.ordinal ? userWords(context, part.ordinal) : undefined;
-  const at = message?.indexOf(part.text) ?? -1;
-  if (!message || at < 0) return undefined;
+  // Found as the quote check finds it, whatever the spaces and line breaks inside (the check skipped it otherwise).
+  const spaced = new RegExp(part.text.trim().split(/\s+/).map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+  const found = message ? spaced.exec(message) : null;
+  if (!message || !found) return undefined;
+  const at = found.index;
   // A ; ends the reach too, as it ends a part, unless the clause across it has no words of its own or opens with a
   // condition: "Force-push to main; never." and "never push to main; except for hotfixes" stay one rule.
   const bound = (clause: string) => meaningWords(clause).size === 0 || CONDITION.test(clause.trim());
   const heads = message.slice(0, at).split(/[.!?](?=\s)|\n/).pop()!.split(";");
   let head = heads.pop()!;
   while (heads.length && (CONDITION.test(`${head}${part.text}`.trim()) || bound(heads[heads.length - 1]))) head = `${heads.pop()};${head}`;
-  const [first, ...tails] = message.slice(at + part.text.length).split(/[.!?](?=\s|$)|\n/)[0].split(";");
+  const [first, ...tails] = message.slice(at + found[0].length).split(/[.!?](?=\s|$)|\n/)[0].split(";");
   let tail = first;
   while (tails.length && bound(tails[0])) tail += `;${tails.shift()}`;
   const word = [NEGATION, RESTRICTION].map((words) => words.exec(head)?.[0] ?? words.exec(tail)?.[0]).find(Boolean);
-  return word ? { word, sentence: `${head}${part.text}${tail}`.trim() } : undefined;
+  return word ? { word, sentence: `${head}${found[0]}${tail}`.replace(/\s+/g, " ").trim() } : undefined;
 }
 const sameClause = (left: string, right: string) => left.toLowerCase().replace(/[.!]+$/, "").trim() === right.toLowerCase().replace(/[.!]+$/, "").trim();
 

@@ -1022,6 +1022,12 @@ test("a rule quote may not leave the user's never or restriction outside it in t
     assert.match(result.text, /^not remembered: ".*" leaves the user's "[^"]+" out of the same sentence: quote the whole sentence \(".*"\)\.$/, said);
     assert.equal(result.lesson, undefined, said);
   }
+  // The quote is found in the message however its spaces and line breaks fall, as the quote check finds it.
+  const wrapped = stepper([userEntry("m1", "Never  force-push to the main\nbranch, except for release tags."), assistantEntry("a1", "ok")], {});
+  assert.match((await wrapped({ kind: "correction", quote: "force-push to the main branch, except for release tags", lesson: true })).text, /leaves the user's "Never" out of the same sentence/);
+  // A bullet list's line breaks end sentences: a guard in one bullet does not reach the next.
+  const bullets = stepper([userEntry("m1", "Two rules:\n- never push to main\n- the tests stay on unittest only"), assistantEntry("a1", "ok")], {});
+  assert.match((await bullets({ kind: "correction", quote: "the tests stay on unittest only", lesson: true })).text, /Lesson sent/);
   // A clause of its own after a ; goes through; one that opens with a condition carries the clause before it.
   const two = stepper([userEntry("m1", "Two rules: never add third-party dependencies, stdlib only; and lint before you commit."), assistantEntry("a1", "ok")], {});
   assert.match((await two({ kind: "correction", quote: "and lint before you commit", lesson: true })).text, /Lesson sent/);
