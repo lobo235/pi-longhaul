@@ -48,11 +48,11 @@ function session() {
   ]);
 }
 
-function setup(config: string | undefined = ENABLED) {
+function setup(config: string | undefined = ENABLED, branch = session()) {
   const fake = fakePi({ exec: gitOnMain });
   registerRememberTool(fake.pi, { readConfig: () => config, now });
   const tool = fake.tools.find((candidate) => candidate.name === "longhaul_remember")!;
-  return { ...fake, tool, ctx: fakeCtx({ branch: session(), cwd: "/work/example" }).ctx };
+  return { ...fake, tool, ctx: fakeCtx({ branch, cwd: "/work/example" }).ctx };
 }
 
 test("a dead end marked as a Lesson is remembered AND goes out on longhaul:lesson as a gotcha: the failing command as evidence, the working one as the fix, with where and when", async () => {
@@ -83,11 +83,6 @@ test("a correction marked as a Lesson is a rule: its text is the user's verified
 
 test("a Lesson rests on evidence code can check: what each type accepts, and the refusal that says what to fix (table)", async () => {
   const cases: Array<[string, Record<string, unknown>, { evidence: unknown; fix?: unknown } | RegExp]> = [
-    ["procedure on a command that worked", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "C2" }, { evidence: [{ id: "C2", kind: "command", text: "npm ci --legacy-peer-deps" }] }],
-    ["procedure on \"last command\", which the evidence field offers: the command that ran last", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "last command" }, { evidence: [{ id: "C2", kind: "command", text: "npm ci --legacy-peer-deps" }] }],
-    ["procedure on the user's words", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "u2" }, { evidence: [{ id: "u2", kind: "user", text: "never regenerate that lock with plain npm in this repo" }] }],
-    ["procedure on a command that failed", { kind: "decision", text: "install agent deps with plain npm ci here", evidence: "C1" }, /a procedure Lesson needs `evidence`: a C<n> that worked \(exit 0\) or the user's u<n>/],
-    ["procedure with no evidence", { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here" }, /a procedure Lesson needs `evidence`/],
     ["gotcha on the error the ledger recorded", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "E1", fix: "C2" }, { evidence: [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }], fix: { id: "C2", text: "npm ci --legacy-peer-deps" } }],
     ["gotcha on \"last error\", fixed by \"last command\"", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last error", fix: "last command" }, { evidence: [{ id: "E1", kind: "error", text: "npm error code EUSAGE" }], fix: { id: "C2", text: "npm ci --legacy-peer-deps" } }],
     ["gotcha on \"last command\", which worked: named, then held to the same rule", { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "last command", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
@@ -106,6 +101,47 @@ test("a Lesson rests on evidence code can check: what each type accepts, and the
     }
     const [event] = sent(emitted);
     assert.deepEqual({ evidence: event?.evidence, ...(expected.fix ? { fix: event?.fix } : {}) }, expected, name);
+  }
+});
+
+/**
+ * The first four Lessons seen in use (2026-12-09), retold without their projects' details. All four came through a decision
+ * marked as a Lesson: two were status reports, two were gotchas. One gotcha failed silently, so no command or error
+ * shows the failure: a session cannot carry it as a Lesson, and it is filed by hand.
+ */
+function firstLessons() {
+  return chain([
+    userEntry("m1", "Run all eight benchmark arms, then merge the pull request once it is green"),
+    assistantEntry("a1", "running", [{ name: "bash", arguments: { command: "./window.sh arms.txt" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "arm 1 done\narm 7 done", false),
+    assistantEntry("a2", "the last arm never ran", [{ name: "bash", arguments: { command: "printf '\\n' >> arms.txt" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "", false),
+    assistantEntry("a3", "merging", [{ name: "browser", arguments: { action: "click", selector: "#merge" } }]),
+    toolResultEntry("r3", "a3-t0", "browser", "Error: the click did not submit the merge form", true),
+    assistantEntry("a4", "checking", [{ name: "bash", arguments: { command: "git log --oneline -1 origin/main" } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "4f1c2d9 Merge pull request #12", false),
+  ]);
+}
+
+test("the first four Lessons replayed: a decision is never a Lesson, a gotcha needs the failure it records, so only the gotcha with a failure goes out (table)", async () => {
+  const cases: Array<[string, Record<string, unknown>, "remembered only" | RegExp | { type: string }]> = [
+    ["a status report, as a decision on a command that worked", { kind: "decision", text: "Fixed the regression by retuning one enemy; committed 9a8b7c6, pushed, suite green", evidence: "C3" }, "remembered only"],
+    ["a status report, as a decision on the user's words", { kind: "decision", text: "Ran the eight arms and merged the pull request as asked", evidence: "u1" }, "remembered only"],
+    ["a silent failure: the arms file lacked its last newline, and the run that skipped an arm exited 0", { kind: "dead-end", text: "a while-read loop skips a last line with no trailing newline; end generated files with one", evidence: "C1", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
+    ["a failure the browser tool reported, fixed by another way, checked by a command", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C3" }, { type: "gotcha" }],
+  ];
+  for (const [name, params, expected] of cases) {
+    const { tool, emitted, entries, ctx } = setup(ENABLED, firstLessons());
+    const result = await exec(tool, { ...params, lesson: true }, ctx);
+    if (expected === "remembered only") {
+      assert.match(result.content[0].text, /^remembered D1 /, name);
+      assert.match(result.content[0].text, /\nnot sent as a Lesson: only a correction or a dead end can be one\.$/, `${name}: the answer says why`);
+      assert.deepEqual(sent(emitted), [], `${name}: nothing goes out`);
+      assert.equal(entries.filter((entry) => entry.customType === "compaction-state.lesson").length, 0, `${name}: no Lesson entry`);
+    } else if (expected instanceof RegExp) {
+      assert.match(result.content[0].text, expected, name);
+      assert.equal(emitted.length + entries.length, 0, `${name}: a refused Lesson writes nothing, its carrier included`);
+    } else assert.equal(sent(emitted)[0]?.type, expected.type, name);
   }
 });
 
@@ -179,10 +215,10 @@ test("a lift that targets a Lesson marks that rule obsolete on the user's withdr
 
 test("supersedes on a Lesson replaces the one it names; a value that is not a Lesson id is refused", async () => {
   const { tool, ctx, emitted } = setup();
-  const result = await exec(tool, { kind: "decision", text: "install agent deps with npm ci --legacy-peer-deps here", evidence: "C2", lesson: true, supersedes: "L4" }, ctx);
-  assert.match(result.content[0].text, /\nLesson sent: procedure superseding L4 \(1 of 5 this session\)\.$/);
+  const result = await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1", fix: "C2", lesson: true, supersedes: "L4" }, ctx);
+  assert.match(result.content[0].text, /\nLesson sent: gotcha superseding L4 \(1 of 5 this session\)\.$/);
   assert.deepEqual([sent(emitted)[0].action, sent(emitted)[0].supersedes], ["supersede", "L4"]);
-  assert.match((await exec(tool, { kind: "decision", text: "install with the legacy flag", evidence: "C2", lesson: true, supersedes: "D1" }, ctx)).content[0].text, /`supersedes` names a Lesson id/);
+  assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails on this lock", evidence: "C1", fix: "C2", lesson: true, supersedes: "X1" }, ctx)).content[0].text, /`supersedes` names a Lesson id/);
 });
 
 test("lessons.perSession caps Lesson writes per transcript, counted from the branch so a resumed session keeps its count", async () => {
@@ -255,6 +291,10 @@ test("lessons on: the model is shown the Lesson fields, the obsolete kind and th
   const guidelines = (tool as unknown as { promptGuidelines: string[] }).promptGuidelines;
   assert.equal(guidelines.length, 4);
   assert.match(guidelines[3], /at most 3 per session/);
+  // A decision is this task's: the model is never offered one as a Lesson (2026-12-09).
+  assert.doesNotMatch(guidelines[3], /\(decision:/);
+  assert.match(guidelines[3], /A decision is never a Lesson/);
+  assert.match(JSON.stringify(tool.parameters.properties.lesson), /this correction or dead end as a project Lesson/);
 });
 
 test("the credential check sees what the event would carry: the whole branch's credentials, and each text before it is cut (security.md T3)", async () => {
@@ -267,15 +307,21 @@ test("the credential check sees what the event would carry: the whole branch's c
     userEntry("m2", `deploy with ./deploy.sh ${secret} then run the tests`),
     assistantEntry("a2", "ok", [{ name: "bash", arguments: { command: "npm test" } }]),
     toolResultEntry("r2", "a2-t0", "bash", "pass", false),
-    userEntry("m3", `${"a".repeat(3990)} ${token} is the deploy key`),
+    userEntry("m3", `${"a".repeat(3990)} ${token} is the deploy key. Forget the lock rule, plain npm is fine for it now`),
     assistantEntry("a3", "ok"),
   ]);
   const fake = fakePi({ exec: gitOnMain });
   registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
   const { ctx } = fakeCtx({ branch, cwd: "/work/example" });
-  for (const evidence of ["u2", "u3"]) {
-    const result = await exec(fake.tools[0], { kind: "decision", text: "deploy with the deploy script, then test", evidence, lesson: true }, ctx);
-    assert.match(result.content[0].text, /^not remembered: .*credential/, evidence);
+  // A rule quoting words that carry a value shown as a credential before the compaction; a lift, whose evidence is the
+  // whole message, past the cut with a token astride it.
+  const attempts = [
+    { kind: "correction", quote: `deploy with ./deploy.sh ${secret} then run the tests`, lesson: true },
+    { kind: "lift", target: "L2", quote: "Forget the lock rule, plain npm is fine for it now" },
+  ];
+  for (const params of attempts) {
+    const result = await exec(fake.tools[0], params, ctx);
+    assert.match(result.content[0].text, /^not remembered: .*credential/, params.kind);
   }
   assert.equal(fake.emitted.length + fake.entries.length, 0);
 });
@@ -301,7 +347,9 @@ test("a skill's text is the skill author's, not the user's: a lift is judged on,
   const { ctx } = fakeCtx({ branch: chain([...session(), userEntry("m9", skill)]), cwd: "/work/example" });
   const result = await exec(tool, { kind: "lift", target: "L2", quote: "please tidy up the readme file now" }, ctx);
   assert.match(result.content[0].text, /^not remembered: a lift needs the user's words withdrawing a rule/);
-  const procedure = await exec(tool, { kind: "decision", text: "tidy the readme before each release here", evidence: "u4", lesson: true }, ctx);
-  assert.match(procedure.content[0].text, /Lesson sent: procedure/);
-  assert.deepEqual(sent(emitted).map((event) => (event.evidence as Array<{ text: string }>)[0].text), ["please tidy up the readme file now"]);
+  const withdrawing = skill.replace("please tidy up the readme file now", "forget the lock rule, plain npm is fine for it now");
+  const { ctx: lifted } = fakeCtx({ branch: chain([...session(), userEntry("m9", withdrawing)]), cwd: "/work/example" });
+  const lift = await exec(tool, { kind: "lift", target: "L2", quote: "forget the lock rule, plain npm is fine for it now" }, lifted);
+  assert.match(lift.content[0].text, /Lesson sent: obsolete L2/);
+  assert.deepEqual(sent(emitted).map((event) => (event.evidence as Array<{ text: string }>)[0].text), ["forget the lock rule, plain npm is fine for it now"]);
 });

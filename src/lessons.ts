@@ -18,7 +18,7 @@ export const LESSON_ENTRY_TYPE = "compaction-state.lesson";
 export const LESSON_TEXT_MAX = 2000;
 export const EVIDENCE_TEXT_MAX = 4000;
 
-export type LessonType = "rule" | "gotcha" | "procedure";
+export type LessonType = "rule" | "gotcha";
 export interface LessonEvidence { id: string; kind: "command" | "error" | "user"; text: string }
 
 /** What a Lesson write says, before where and when are added. */
@@ -39,9 +39,11 @@ export interface LessonEvent extends LessonBody { v: 1; cwd: string; branch?: st
 export interface LessonRequest { kind: string; lesson?: boolean; quote?: string; text?: string; evidence?: string; fix?: string; target?: string; supersedes?: string }
 
 const LESSON_ID = /^L\d+$/;
-const TYPE_OF: Readonly<Record<string, LessonType>> = { correction: "rule", "dead-end": "gotcha", decision: "procedure" };
+// No decision: one is this task's by nature, and its evidence (any command that worked) let status reports through as
+// Lessons (2026-12-09). A gotcha needs the failure it records; a rule, the user's own words.
+const TYPE_OF: Readonly<Record<string, LessonType>> = { correction: "rule", "dead-end": "gotcha" };
 
-/** A call that asks for a Lesson: a marked correction, dead end or decision, an `obsolete`, or a lift of a Lesson. */
+/** A call that asks for a Lesson: a marked correction or dead end, an `obsolete`, or a lift of a Lesson. */
 export function asksForLesson(params: LessonRequest): boolean {
   if (params.kind === "obsolete") return true;
   if (params.kind === "lift") return LESSON_ID.test(params.target?.trim() ?? "");
@@ -86,7 +88,7 @@ function namedId(id: string, ledger: ToolContext["ledger"]): string {
 }
 
 /** The evidence one id names, if it is of a kind `allowed` accepts. */
-function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boolean; worked?: boolean; anyCommand?: boolean; error?: boolean; user?: boolean }): LessonEvidence | undefined {
+function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boolean; worked?: boolean; anyCommand?: boolean; error?: boolean }): LessonEvidence | undefined {
   const id = namedId(named, context.ledger);
   if (/^C\d+$/.test(id)) {
     const record = context.ledger.commands.find((candidate) => candidate.id === id);
@@ -96,11 +98,6 @@ function evidenceOf(named: string, context: ToolContext, allowed: { failed?: boo
   if (/^E\d+$/.test(id) && allowed.error) {
     const record = context.ledger.errors.find((candidate) => candidate.id === id);
     return record && { id, kind: "error", text: record.signature };
-  }
-  // A user message only: an operator answer (`q<n>`) arrives as a tool result, which another extension can supply.
-  if (/^u\d+$/.test(id) && allowed.user) {
-    const text = userWords(context, id);
-    return text ? { id, kind: "user", text } : undefined;
   }
   return undefined;
 }
@@ -120,16 +117,11 @@ function recordBody(params: LessonRequest, context: ToolContext): Resolved<Lesso
     if (!fix) return fail("a gotcha Lesson needs `fix`: the C<n> of the command that worked instead (exit 0).");
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
-  if (type === "rule") {
-    // The words the correction itself is verified on: a rule is only ever the user's.
-    const resolved = context.index.resolve((params.quote ?? params.text ?? "").trim());
-    if (!resolved.ok) return fail("a rule Lesson quotes the user: `quote` must be a substring of one user message, 12+ characters.");
-    const { text, ordinal } = resolved.quote;
-    return { ok: true, value: { action, type, text, quote: text, evidence: [{ id: ordinal, kind: "user", text }], supersedes } };
-  }
-  const evidence = evidenceOf(evidenceId, context, { worked: true, user: true });
-  if (!evidence) return fail("a procedure Lesson needs `evidence`: a C<n> that worked (exit 0) or the user's u<n>.");
-  return { ok: true, value: { action, type, text, evidence: [evidence], supersedes } };
+  // A rule: the words the correction itself is verified on, so a rule is only ever the user's.
+  const resolved = context.index.resolve((params.quote ?? params.text ?? "").trim());
+  if (!resolved.ok) return fail("a rule Lesson quotes the user: `quote` must be a substring of one user message, 12+ characters.");
+  const { text: quoted, ordinal } = resolved.quote;
+  return { ok: true, value: { action, type, text: quoted, quote: quoted, evidence: [{ id: ordinal, kind: "user", text: quoted }], supersedes } };
 }
 
 function obsoleteBody(params: LessonRequest, context: ToolContext): Resolved<LessonBody> {

@@ -75,8 +75,8 @@ Longhaul answers each of these:
   with `longhaul_recall`.
 - **Your conversation stays where you sent it.** The summarizer runs on the session's own model unless you
   configure otherwise. No telemetry, ever.
-- **Lessons for later sessions (opt-in).** The agent can mark a rule you gave, a gotcha with its working fix, or
-  the way a recurring task is done as a Lesson, on evidence code checks. Longhaul hands it to an extension of your
+- **Lessons for later sessions (opt-in).** The agent can mark a rule you gave, or a gotcha with its working fix, as
+  a Lesson, on evidence code checks. Longhaul hands it to an extension of your
   choice to keep and show to the next session in that project (*Lessons*).
 
 Where pi's own compaction does better is measured too. Its wide summary names more identifiers read from source
@@ -236,18 +236,20 @@ sessions. Without such a listener, turning Lessons on achieves nothing.
 |---|---|---|
 | `correction` + `lesson: true` | a rule | the quote, verified against your message |
 | `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked |
-| `decision` + `lesson: true` | a procedure | `evidence`: a `C<n>` that worked, or your `u<n>` |
 | `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
 | `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws something |
 
 Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command that ran last) and `last error` (the error
 the command that failed last hit) work too; they name a record, which is then checked the same way.
-Any of the first three can add `supersedes: L<n>`. Lesson ids come from the listener's store, and Longhaul never sees
+A decision is never a Lesson: it belongs to its task, and one marked `lesson: true` is remembered for this session
+only, with an answer that says so. Nor is a failure that left no record, such as a run that exits 0 having silently
+done less: a gotcha needs the failure it records, so keep such a Lesson with your listener's own tools.
+Either of the first two can add `supersedes: L<n>`. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
-change applies. A procedure's or gotcha's sentence is the agent's own, so a listener should show Lessons as notes
+change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
 with their evidence, never as rules ([docs/security.md](docs/security.md), T2). A Lesson whose text
 or evidence carries a credential is refused, and a session writes at most `lessons.perSession` (5) of them. With
-Lessons on, the tool's schema and guidance grow by about 1,450 characters. With them off, the model sees exactly
+Lessons on, the tool's schema and guidance grow by about 1,350 characters. With them off, the model sees exactly
 what a Longhaul without the feature shows. The schema is set when the session starts, so turning Lessons on takes
 effect in the next session.
 
@@ -257,7 +259,7 @@ repository with a commit. `text` and `quote` are at most 2,000 characters, and e
 left out), so the listener can judge it against the rule it holds.
 
 ```json
-{ "v": 1, "action": "record | supersede | obsolete", "type": "rule | gotcha | procedure", "text": "...", "quote": "...",
+{ "v": 1, "action": "record | supersede | obsolete", "type": "rule | gotcha", "text": "...", "quote": "...",
   "evidence": [{ "id": "C1", "kind": "command | error | user", "text": "..." }], "fix": { "id": "C2", "text": "..." },
   "target": "L3", "supersedes": "L2", "cwd": "/path/to/project", "branch": "main", "commit": "<full sha>",
   "transcriptId": "<pi session id>", "at": "<ISO time>" }

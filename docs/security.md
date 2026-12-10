@@ -210,11 +210,10 @@ the session (a web page, a README, another agent's message) could try to plant a
 - Background-task names lose control and format characters, and an id that is not a plain token is dropped.
 - A Lesson (README *Tools*, off by default) reaches sessions after this one, so a planted one outlives the
   session that planted it. Longhaul checks what it can: a rule only as a verified quote of a user message; a gotcha
-  only on a recorded error or a non-zero exit, plus a command that exited 0; a procedure only on a command that
-  exited 0 or a user message, never an operator answer (`q<n>` arrives as a tool result, which an extension can
-  supply). What it cannot check:
-  - A gotcha's or procedure's sentence is the agent's own, tied to its evidence only by the citation. An agent
-    steered by injected text can record a harmful procedure ("run this script before the tests") on any command that
+  only on a recorded error or a non-zero exit, plus a command that exited 0. A decision is never a Lesson: its
+  evidence could be any command that worked, which let task status through as Lessons. What it cannot check:
+  - A gotcha's sentence is the agent's own, tied to its evidence only by the citation. An agent steered by injected
+    text can record a harmful "fix" ("run this script before the tests") on any failure and any command that
     worked.
   - A rule's quote can be text the user pasted from elsewhere, as with any correction.
   - `obsolete`, `supersedes` and a lift of `L<n>` name a Lesson Longhaul never sees. It checks only that the evidence

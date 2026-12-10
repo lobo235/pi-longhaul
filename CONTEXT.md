@@ -111,9 +111,9 @@ _Avoid_: sanitize (one-line.ts: control characters and newlines), redact (the le
 
 **Lesson**:
 An item from one session that should change how a later session in the same project acts, on a different task: a
-standing project rule the user gave (from a **Correction**), a tool or environment gotcha with its working
-alternative (from a **Dead end**), or the established way to do a recurring thing there (from a **Decision**).
-Never progress, results or an approval. The agent marks one when it writes the item; a pass never infers one. It
+standing project rule the user gave (from a **Correction**), or a tool or environment gotcha with its working
+alternative (from a **Dead end**). Never from a **Decision**, which belongs to its task, and never progress, results
+or an approval. The agent marks one when it writes the item; a pass never infers one. It
 rests on evidence code checks: the user's words, a command's exit code, an error the **Ledger** recorded. Longhaul
 keeps no Lessons across sessions: it hands each one to whatever listens for the **Lesson event**, and only when the
 **Longhaul config** turns Lessons on. A Lesson's id (`L3`) is given by the listener's store, not by Longhaul.

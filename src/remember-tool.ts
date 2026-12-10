@@ -75,13 +75,13 @@ const LESSON_PARAMETERS = Type.Object({
   text: TEXT,
   evidence: EVIDENCE,
   target: Type.Optional(Type.String({ description: "For lift: the correction id, e.g. R2, or a rule Lesson, e.g. L3. For obsolete: the Lesson id." })),
-  lesson: Type.Optional(Type.Boolean({ description: "true: also keep this correction, dead end or decision as a project Lesson, shown to every later session in this project." })),
+  lesson: Type.Optional(Type.Boolean({ description: "true: also keep this correction or dead end as a project Lesson, shown to every later session in this project." })),
   fix: Type.Optional(Type.String({ description: "For a dead-end Lesson: the C<n> of the command that worked instead." })),
   supersedes: Type.Optional(Type.String({ description: "The Lesson this one replaces, e.g. L3." })),
 });
 
 const lessonGuideline = (perSession: number) =>
-  `With \`lesson: true\` a correction, dead end or decision is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked), or the established way to do a recurring thing here (decision: \`evidence\` a C<n> that worked, or the user's u<n>). Never progress, results, hashes, a ruling for one task, or an approval. Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson that stopped holding: kind obsolete, target L<n>, evidence; a rule Lesson the user withdrew: kind lift, target L<n>, quote; a replacement: \`supersedes: L<n>\`.`;
+  `With \`lesson: true\` a correction or dead end is also kept as a project Lesson, shown to every later session in this project (at most ${perSession} per session). Mark one only if a session here on a different task would act differently: a standing project rule (correction), or a tool or environment gotcha with its working alternative (dead-end: \`evidence\` the failing C<n> or E<n>, \`fix\` the C<n> that worked). A decision is never a Lesson, and neither are progress, results, hashes, a ruling for one task, or an approval. Good: "plain \`npm ci\` fails EUSAGE on this lock; \`npm ci --legacy-peer-deps\` works". Bad: "deployed v1.4 to staging". A Lesson that stopped holding: kind obsolete, target L<n>, evidence; a rule Lesson the user withdrew: kind lift, target L<n>, quote; a replacement: \`supersedes: L<n>\`.`;
 
 type RememberDeps = { readConfig: ReadFileFn; now: () => Date };
 
@@ -113,7 +113,9 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
         log: context.log, resolver: context.index, caps: config.caps, nearDuplicateThreshold: config.nearDuplicateThreshold, rememberCap: config.rememberPerSpan,
         now: () => deps.now().toISOString(), appendEntry: (customType: string, data: PersistedEvent) => pi.appendEntry(customType, data),
       });
-      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}`;
+      // lesson: true on a kind that makes no Lesson (a decision, chiefly): say so, or the model thinks it sent one.
+      const declined = config.lessons.enabled && (params as LessonRequest).lesson === true ? "\nnot sent as a Lesson: only a correction or a dead end can be one." : "";
+      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}`;
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
   });

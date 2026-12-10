@@ -8,6 +8,19 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Changed
+
+- **A decision is no longer a Lesson.** `decision` + `lesson: true` made a `procedure` Lesson on any command that
+  worked, and the first Lessons seen in use (2026-12-09) were all decisions: two status reports, and two gotchas
+  that belonged in a dead end. A decision belongs to its task, so it is now remembered for the session only, and the
+  answer says it was not sent. Lessons come from a correction (a rule) or a dead end (a gotcha) alone, and the
+  `longhaul:lesson` event's `type` is `rule` or `gotcha`. The tool's Lesson guidance and the `lesson` field say so;
+  with Lessons off, the model sees exactly what it saw before.
+
+### Fixed
+
+- The README tool-size test read the host's own `longhaul.json`, so it failed on a host with Lessons on.
+
 ## [v1.4.3] - 2026-12-09
 
 ### Changed
