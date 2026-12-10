@@ -17,19 +17,34 @@ const MACHINE_WIDE: RegExp[] = [
   /^pacman\s+-S/,
   /^(?:npm|pnpm)\s.*\s(?:-g|--global)\b/,
   /^yarn\s+global\b/,
-  /^(?:pip3?|pipx)\s+install\b/,
+  /^(?:pip[\d.]*|pipx)\s+install\b/,
   /^python[\d.]*\s+-m\s+pip\s+install\b/,
   /^(?:go|cargo|gem)\s+install\b/,
   /^uv\s+tool\s+install\b/,
   /^nix\s+profile\s+(?:install|add)\b/,
   /^nix-env\s+(?:-[a-zA-Z]*i[a-zA-Z]*|--install)\b/,
-  /^git\s+config\s+(?:--global|--system)\b/,
+  /^git\b.*\sconfig\s+(?:--global|--system)\b/,
 ];
 const PIPED_INSTALL = /\b(?:curl|wget)\b[^;&|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/;
+/** A script fetched and run in one go: `$(curl …)`, `<(curl …)` or backticks. */
+const FETCH_RUN = /(?:\$\(|<\(|`)\s*(?:curl|wget)\b/;
+/** What runs a command without being it: a subshell or group opener, `!`, a shell keyword, a wrapper, or `sh -c '…'`. */
+const WRAPPER = /^(?:[({!]\s*|(?:then|do|else|exec|command|nohup|time|xargs(?:\s+-\S+)*|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|env(?:\s+-\S+)*|(?:ba|z|da)?sh\s+-c)\s+['"]?)/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=\S*\s+/;
 const REDIRECT = />>?\s*([^\s<>|;]+)/g;
 
-const unquote = (word: string) => word.replace(/^['"]|['"]$/g, "");
+const unquote = (word: string) => word.replace(/['"]/g, "");
+
+/** The command a segment runs: wrappers and assignments taken off, the program named by its basename. */
+function bare(segment: string): string {
+  let command = segment.trim();
+  for (let before = ""; before !== command; ) {
+    before = command;
+    command = command.replace(WRAPPER, "").replace(ASSIGNMENT, "").trim();
+  }
+  // An absolute path names the program (/usr/bin/sudo); a relative one is the repository's own (.venv/bin/pip).
+  return command.replace(/^\/\S*\//, "");
+}
 
 /** A path the command writes that resolves outside the repository, /tmp and /dev. Another variable is not resolved. */
 function outside(word: string, cwd: string, home: string): boolean {
@@ -41,10 +56,11 @@ function outside(word: string, cwd: string, home: string): boolean {
 
 function changesMachine(segment: string, cwd: string, home: string): boolean {
   if ([...segment.matchAll(REDIRECT)].some((match) => outside(match[1], cwd, home))) return true;
-  let command = segment.replace(/\s*\d*>>?\s*\S+/g, "");
-  while (ASSIGNMENT.test(command)) command = command.replace(ASSIGNMENT, "");
+  const command = bare(segment.replace(/\s*\d*>>?\s*\S+/g, ""));
   if (MACHINE_WIDE.some((pattern) => pattern.test(command))) return true;
-  const [word, ...rest] = command.split(/\s+/);
+  const [word, ...rest] = command.split(/\s+/).map((part) => part.replace(/[)}]+;?$/, ""));
+  const target = rest.findIndex((arg) => arg === "-t" || arg === "--target-directory");
+  if (WRITES_LAST.has(word) && target >= 0 && rest[target + 1]) return outside(rest[target + 1], cwd, home);
   const paths = rest.filter((arg) => !arg.startsWith("-"));
   if (WRITES_LAST.has(word)) return paths.length >= 2 && outside(paths[paths.length - 1], cwd, home);
   return WRITES_ALL.has(word) && paths.some((arg) => outside(arg, cwd, home));
@@ -62,10 +78,9 @@ function named(args: string[]): string[] {
 
 /** Whether one segment installs a named package or tool. */
 function installs(segment: string): boolean {
-  let command = segment;
-  while (ASSIGNMENT.test(command)) command = command.replace(ASSIGNMENT, "");
-  const words = command.split(/\s+/).map(unquote);
-  let [tool, ...rest] = [words[0].split("/").pop() ?? "", ...words.slice(1)];
+  const words = bare(bare(segment).replace(/^(?:sudo|doas)(?:\s+-\S+)*\s+/, "")).split(/\s+/).map(unquote);
+  const program = words[0].split("/").pop() ?? "";
+  let [tool, ...rest] = [/^pip[\d.]*$/.test(program) ? "pip" : program, ...words.slice(1)];
   if (/^python[\d.]*$/.test(tool) && rest[0] === "-m") [tool, ...rest] = rest.slice(1);
   if (tool === "uv" && rest[0] === "pip") [tool, ...rest] = rest;
   const at = rest.findIndex((word) => !word.startsWith("-"));
@@ -89,7 +104,7 @@ export function packageInstall(command: string): string | undefined {
 
 /** The part of `command` that changes the machine outside `cwd`, or undefined when it stays in the repository. */
 export function machineChange(command: string, cwd: string, home: string): string | undefined {
-  const piped = PIPED_INSTALL.exec(command);
+  const piped = PIPED_INSTALL.exec(command) ?? FETCH_RUN.exec(command);
   if (piped) return piped[0];
   return command.split(SEGMENTS).map((segment) => segment.trim()).find((segment) => segment && changesMachine(segment, cwd, home));
 }

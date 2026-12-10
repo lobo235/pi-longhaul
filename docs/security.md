@@ -210,19 +210,16 @@ the session (a web page, a README, another agent's message) could try to plant a
 - Background-task names lose control and format characters, and an id that is not a plain token is dropped.
 - A Lesson (README *Tools*, off by default) reaches sessions after this one, so a planted one outlives the
   session that planted it. Longhaul checks what it can: a rule only as a verified quote of a user message; a gotcha
-  only on a recorded error or a non-zero exit, plus a command that exited 0 and, as written, changes nothing outside
-  the repository (no `sudo`, no install, no write outside it, `/tmp` and `/dev`). A decision is never a Lesson: its
+  only on a recorded error or a non-zero exit, plus a command that exited 0 and, as written, changes nothing outside the repository (no `sudo`, no install, no write outside it, `/tmp` and `/dev`, in its fix or in its text). A decision is never a Lesson: its
   evidence could be any command that worked, which let task status through as Lessons. What it cannot check:
   - A gotcha's sentence is the agent's own, tied to its evidence only by the citation. An agent steered by injected
     text can record a harmful "fix" ("run this script before the tests") on any failure and any command that
-    worked: the machine-change check reads the command as written, so a script, a variable or an alias hides a
-    write from it.
+    worked: the machine-change check reads the command as written and knows common shapes only (wrappers such as `env` and `sh -c`, a subshell, a full path, a script fetched and run), so a script, a variable, an alias, `eval` or a shape it does not know hides a write from it.
   - A rule's quote can be text the user pasted from elsewhere, as with any correction.
   - `obsolete`, `supersedes` and a lift of `L<n>` name a Lesson Longhaul does not hold. It checks only that the evidence
     exists and, for a lift, that the user's message withdraws something. Everything the user typed in that message,
     a skill's text left out, goes out as the evidence. For `supersedes` it asks the listener for the old rule's words
-    (`longhaul:lesson-text`), and a clause of them may be carried into the new rule beside the user's quote; that
-    clause is the listener's own answer, not evidence, so the listener can check it against the Lesson it holds. Any
+    (`longhaul:lesson-text`), and a whole clause of an old rule may be carried into the new rule's `text` beside the user's words; `quote` and the evidence stay the user's words alone, so the listener can tell what was carried and check it against the rule it holds. A lift that quotes a rule this session sent retires `L<n>` though the user's message withdraws nothing in so many words, when the listener says `L<n>` is a rule sharing two words with it; the listener should judge that against the rule it holds. Any
     extension can answer the question too, which at worst refuses a supersede or lets a rule carry words that
     extension chose.
   - Any extension in the same pi process can emit `longhaul:lesson` itself.

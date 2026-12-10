@@ -247,7 +247,9 @@ only, with an answer that says so. Nor is a failure that left no record, such as
 done less: a gotcha needs the failure it records, so keep such a Lesson with your listener's own tools.
 A gotcha's fix is taught to every later session, so one that changes the machine (`sudo`, a package or global
 install, a global git setting, a script piped from the network, or a write outside the repository, `/tmp` and `/dev`)
-is refused; the check reads the command as written, so a write hidden in a script or a variable is not seen. A
+is refused, and so is such a command written in the gotcha's text. The check reads the command as written and
+knows the common shapes (wrappers such as `env` and `sh -c`, a subshell, a full path, a script fetched and run); a
+write hidden in a script, a variable, an alias or a shape it does not know is not seen. A
 gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal offers `supersedes` instead. A
 gotcha must teach something about the repository, so these are refused too, each with the reason: installing a tool
 or a package (setup, done once; running it without an install, such as `go run pkg@version` or `npx`, is fine), a
@@ -260,13 +262,14 @@ that opens on `it`, `they` or `that is` is refused, since read alone it names no
 already sent is refused as a repeat, unless a change to a Lesson came after it. With Lessons on, a correction kept
 without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
-supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new quote leaves out a clause of
-it that the user's words do not mention, the call is refused with the clause named, and the clause can be joined to
-the quote with `…` in the old rule's own words, as long as one part is still the user's. Sending the same call again
-says the user's words replace all of `L<n>`. A listener that does not answer turns this check off. When the
+supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new quote leaves out a clause of it, the call is refused with the clause named. A whole clause of the old
+rule can be joined to the quote with `…` in its own words, as long as one part is still the user's; only a rule's
+clauses are carried, never a gotcha's. A clause the user's words mention, they may have withdrawn, and sending the
+same call again drops it; one their words never mention still holds, and sending the call again does not drop it. A
+clause that only gives an example (`like the existing pages`) need not be carried. A listener that does not answer turns this check off. When the
 listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user retires a rule, with a
-lift. A lift quoting a rule this session already sent counts as withdrawing: the user's new rule replaced the old
-one, even when it withdraws nothing in so many words. A refused lift or
+lift. A lift quoting a rule this session already sent counts as withdrawing, when the listener says `L<n>` is a rule
+sharing words with it: the user's new rule replaced the old one, even when it withdraws nothing in so many words. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
@@ -279,7 +282,8 @@ effect in the next session.
 
 The event, version 1. Fields that do not apply are absent, and `branch` and `commit` are absent outside a git
 repository with a commit. `text` and `quote` are at most 2,000 characters, and evidence and fix texts are cut to
-4,000. A rule's evidence is the quote; a lift's is everything you typed in the message that withdraws (a skill's text
+4,000. A rule's evidence and `quote` are the user's words; its `text` also holds any clause carried from the rule it
+supersedes, for the listener to check against that rule; a lift's is everything you typed in the message that withdraws (a skill's text
 left out), so the listener can judge it against the rule it holds.
 
 ```json

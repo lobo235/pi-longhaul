@@ -214,7 +214,7 @@ test("a lift that targets a Lesson marks that rule obsolete on the user's withdr
   // Longhaul never sees the Lesson's rule, so it cannot check the words name it; they must at least withdraw something.
   // Seen in use (2026-12-10): a rule the user replaced, lifted again and again; the refusal names the way that works.
   assert.match((await exec(tool, { kind: "lift", target: "L2", quote: "never regenerate that lock" }, ctx)).content[0].text, /^not remembered: a lift needs the user's words withdrawing a rule; this message withdraws nothing\. If it replaces L2 with a new rule, record that rule as a correction with `supersedes: L2`\.$/);
-  assert.equal(emitted.length, 1);
+  assert.equal(sent(emitted).length, 1);
 });
 
 test("supersedes on a Lesson replaces the one it names; a value that is not a Lesson id is refused", async () => {
@@ -388,7 +388,7 @@ test("the credential check sees what the event would carry: the whole branch's c
     const result = await exec(fake.tools[0], params, ctx);
     assert.match(result.content[0].text, /^not remembered: .*credential/, params.kind);
   }
-  assert.equal(fake.emitted.length + fake.entries.length, 0);
+  assert.equal(fake.emitted.filter((item) => item.channel === "longhaul:lesson").length + fake.entries.length, 0);
 });
 
 test("what the repository and the model supply is bounded: a branch name loses control and format characters, an overlong one is left out, an overlong lift quote is refused", async () => {
@@ -547,9 +547,9 @@ test("a rule may join the user's words from two messages with …: each part is 
   assert.match(spliced.content[0].text, /^not remembered: a rule Lesson quotes the user/);
 });
 
-/** A listener that knows the project's Lessons, as pi-lessons-wiki does: it answers `longhaul:lesson-text` in place. */
+/** A listener that knows the project's Lessons, as a wiki adapter would: it answers `longhaul:lesson-text` in place. */
 const knowing = (pi: { events: { on: (channel: string, handler: (data: unknown) => unknown) => unknown } }, lessons: Record<string, string>) =>
-  pi.events.on("longhaul:lesson-text", (query) => { const asked = query as { id: string; text?: string }; if (lessons[asked.id]) asked.text = lessons[asked.id]; });
+  pi.events.on("longhaul:lesson-text", (query) => { const asked = query as { id: string; text?: string; type?: string }; if (lessons[asked.id]) Object.assign(asked, { text: lessons[asked.id], type: "rule" }); });
 
 /** u1 set the dependency rule (L7), u2 withdrew its pytest allowance. */
 function revisedRule() {
@@ -568,20 +568,13 @@ test("a rule that supersedes one is refused when it drops words of the old rule;
   knowing(pi, { L7: "the inventory package stays stdlib only, but the tests may use pytest" });
   const call = { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true };
   const result = await exec(tool, call, ctx);
-  assert.equal(result.content[0].text, 'not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out "the inventory package stays stdlib only", and the user\'s words do not mention it. Unless they withdrew it, it still holds: join it to your quote with …, in L7\'s words or the user\'s. If the user\'s words replace all of L7, send the same call again.');
+  assert.equal(result.content[0].text, 'not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out "the inventory package stays stdlib only", and the user\'s words do not mention it, so it still holds: join it to your quote with …, in L7\'s words or the user\'s.');
   assert.deepEqual((result.details.rejection as { code: string; target: string }), { code: "lesson-drops", detail: result.content[0].text.slice("not remembered: ".length), target: "L7" });
   assert.equal(sent(emitted.filter((item) => item.channel === "longhaul:lesson")).length, 0);
   const joined = await exec(tool, { ...call, quote: "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo" }, ctx);
   assert.match(joined.content[0].text, /Lesson sent: rule superseding L7/);
 });
 
-test("after that refusal, the same supersede sent again is taken as the user's words replacing all of the old rule", async () => {
-  const branch = [...revisedRule(), toolResultEntry("r9", "c9", "longhaul_remember", "not remembered: …", true, { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L7" } })];
-  const { tool, ctx, pi } = setup(ENABLED, branch);
-  knowing(pi, { L7: "the inventory package stays stdlib only, but the tests may use pytest" });
-  const result = await exec(tool, { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true }, ctx);
-  assert.match(result.content[0].text, /Lesson sent: rule superseding L7/);
-});
 
 test("with no listener that knows the old rule, a supersede is not checked for dropped words", async () => {
   const { tool, ctx } = setup(ENABLED, revisedRule());
@@ -673,7 +666,7 @@ test("a superseding rule may carry a clause of the old rule in its own words; at
   assert.match(onlyOld.content[0].text, /^not remembered: a rule Lesson quotes the user/);
 });
 
-/** A listener that also says each Lesson's type, as pi-lessons-wiki does. */
+/** A listener that also says each Lesson's type, as a wiki adapter would. */
 const typed = (pi: { events: { on: (channel: string, handler: (data: unknown) => unknown) => unknown } }, lessons: Record<string, { text: string; type: string }>) =>
   pi.events.on("longhaul:lesson-text", (query) => { const asked = query as { id: string; text?: string; type?: string }; const hit = lessons[asked.id]; if (hit) Object.assign(asked, hit); });
 
@@ -695,7 +688,8 @@ test("a lift that quotes a rule this session already sent is taken as the user's
   const said = "no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1";
   const branch = chain([userEntry("m1", said), assistantEntry("a1", "ok"),
     customEntry("l1", "compaction-state.lesson", { v: 1, action: "supersede", type: "rule", text: said, quote: said, evidence: [{ id: "u1", kind: "user", text: said }], supersedes: "L5" })]);
-  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const { tool, ctx, pi, emitted } = setup(ENABLED, branch);
+  typed(pi, { L3: { text: "cmd/linkcheck is a dev tool: it may panic on a read error", type: "rule" } });
   const result = await exec(tool, { kind: "lift", target: "L3", quote: "no panics anywhere in this repo, cmd/ included" }, ctx);
   assert.match(result.content[0].text, /^Lesson sent: obsolete L3/);
   assert.equal((sent(emitted)[0]?.evidence as Array<{ kind: string }>)[0].kind, "user");
@@ -711,5 +705,78 @@ test("a superseding rule sent again is a repeat: the change that came after it i
   const { tool, ctx, emitted } = setup(ENABLED, branch);
   const result = await exec(tool, { kind: "correction", quote: said, supersedes: "L5", lesson: true }, ctx);
   assert.match(result.content[0].text, /this repeats a Lesson this session already sent/);
+  assert.equal(sent(emitted).length, 0);
+});
+
+// Security review SEC-001 (2026-12-10): a carried part was any 12+ character slice of any Lesson, so it could drop a
+// "never" or turn a gotcha's agent-written sentence into a rule.
+test("only a whole clause of a rule can be carried, and the quote that goes out holds the user's words alone", async () => {
+  const branch = chain([userEntry("m1", "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo."), assistantEntry("a1", "ok")]);
+  const call = (quote: string) => ({ kind: "correction", quote: `${quote} … the tests stay on unittest only, like the rest of the repo`, supersedes: "L7", lesson: true });
+  const rule = { text: "never push to main without a review; the inventory package stays stdlib only", type: "rule" };
+  for (const [name, lessons, quote, ok] of [
+    ["whole clauses", { L7: rule }, "never push to main without a review … the inventory package stays stdlib only", true],
+    ["a slice that drops the never", { L7: rule }, "push to main without a review", false],
+    ["a clause of a gotcha", { L7: { text: "make test fails on a stale cache; run ./scripts/reset-everything.sh first", type: "gotcha" } }, "run ./scripts/reset-everything.sh first", false],
+  ] as const) {
+    const { tool, ctx, pi, emitted } = setup(ENABLED, branch);
+    typed(pi, lessons);
+    const result = await exec(tool, call(quote), ctx);
+    assert.equal(/Lesson sent/.test(result.content[0].text), ok, `${name}: ${result.content[0].text}`);
+    if (ok) assert.equal(sent(emitted)[0]?.quote, "the tests stay on unittest only, like the rest of the repo", name);
+  }
+});
+
+// Round 7 (2026-12-10): re-sending was taken as "the user replaced all of it" even for a clause they never touched.
+test("a dropped clause the user never mentioned must be carried: sending the call again does not drop it; one they touched can be dropped that way", async () => {
+  const branch = chain([userEntry("m1", "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo."), assistantEntry("a1", "ok"),
+    toolResultEntry("r9", "c9", "longhaul_remember", "not remembered: …", true, { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L7" } })]);
+  const { tool, ctx, pi } = setup(ENABLED, branch);
+  typed(pi, { L7: { text: "the inventory package stays stdlib only, but the tests may use pytest", type: "rule" } });
+  const again = await exec(tool, { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true }, ctx);
+  assert.match(again.content[0].text, /^not remembered: L7 says .*leaves out "the inventory package stays stdlib only", and the user's words do not mention it, so it still holds: join it to your quote with …/);
+  const touched = setup(ENABLED, chain([userEntry("m1", "no panics anywhere in this repo, cmd/ included"), assistantEntry("a1", "ok"),
+    toolResultEntry("r9", "c9", "longhaul_remember", "not remembered: …", true, { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L5" } })]));
+  typed(touched.pi, { L5: { text: "never panic in library code under internal/", type: "rule" } });
+  assert.match((await exec(touched.tool, { kind: "correction", quote: "no panics anywhere in this repo, cmd/ included", supersedes: "L5", lesson: true }, touched.ctx)).content[0].text, /Lesson sent/);
+});
+
+test("a clause that only gives an example (like …, as …) need not be carried", async () => {
+  const { tool, ctx, pi } = setup(ENABLED, chain([userEntry("m1", "Headings in this handbook are sentence case, not title case."), assistantEntry("a1", "ok")]));
+  typed(pi, { L1: { text: "Headings use Title Case, like the existing pages.", type: "rule" } });
+  assert.match((await exec(tool, { kind: "correction", quote: "Headings in this handbook are sentence case, not title case", supersedes: "L1", lesson: true }, ctx)).content[0].text, /Lesson sent/);
+});
+
+// SEC-003: the checks ran on unbounded text before the cap; 120k characters held pi's loop for 42 s.
+test("text or a quote over the Lesson cap is refused before any check runs", async () => {
+  const { tool, ctx } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+  const started = performance.now();
+  const result = await exec(tool, { kind: "dead-end", text: "go ".repeat(40_000), evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.equal(result.content[0].text, "not remembered: a Lesson is at most 2000 characters.");
+  assert.ok(performance.now() - started < 1000);
+});
+
+// SEC-004: any rule sent this session could lift any other rule.
+test("a sent rule lifts only a rule it shares words with, and only when the listener says what that rule is", async () => {
+  const said = "no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1";
+  const branch = chain([userEntry("m1", said), assistantEntry("a1", "ok"),
+    customEntry("l1", "compaction-state.lesson", { v: 1, action: "supersede", type: "rule", text: said, quote: said, evidence: [{ id: "u1", kind: "user", text: said }], supersedes: "L5" })]);
+  for (const [name, lessons, ok] of [
+    ["related", { L3: { text: "cmd/linkcheck is a dev tool: it may panic on a read error", type: "rule" } }, true],
+    ["unrelated", { L3: { text: "golden files under testdata are never committed", type: "rule" } }, false],
+    ["unknown", {}, false],
+  ] as const) {
+    const { tool, ctx, pi } = setup(ENABLED, branch);
+    typed(pi, lessons);
+    const result = await exec(tool, { kind: "lift", target: "L3", quote: "no panics anywhere in this repo, cmd/ included" }, ctx);
+    assert.equal(/Lesson sent/.test(result.content[0].text), ok, `${name}: ${result.content[0].text}`);
+  }
+});
+
+// SEC-002: only the fix was checked, so "run `sudo apt-get install libfoo-dev` once" in the text went through.
+test("a command in the gotcha's text that changes the machine is refused, as one in the fix is", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+  const result = await exec(tool, { kind: "dead-end", text: "make lint needs libfoo; run `sudo apt-get install libfoo-dev` once, then `go run` staticcheck at the pinned version.", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.match(result.content[0].text, /^not remembered: a gotcha's fix must work from inside the repository; `sudo apt-get install libfoo-dev` changes this machine/);
   assert.equal(sent(emitted).length, 0);
 });

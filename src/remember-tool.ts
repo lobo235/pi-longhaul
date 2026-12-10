@@ -174,7 +174,7 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   // The carrying write cites what the Lesson resolved to: a command named by its text is a C<n> there too.
   // A rule joined from several messages is carried by its newest part, the one the session state does not hold yet.
   const newest = body.value.evidence.reduce((best, item) => (Number(item.id.slice(1)) > Number(best.id.slice(1)) ? item : best), body.value.evidence[0]);
-  const cited = body.value.type === "gotcha" ? { ...params, evidence: body.value.evidence[0].id } : body.value.evidence.length > 1 || body.value.quote !== newest.text ? { ...params, quote: newest.text, text: undefined } : params;
+  const cited = body.value.type === "gotcha" ? { ...params, evidence: body.value.evidence[0].id } : (params.quote ?? params.text ?? "").trim() !== newest.text ? { ...params, quote: newest.text, text: undefined } : params;
   const carrier = body.value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, cited, branch, config);
   if (!carrier.ok) return carrier.answer;
   const event: LessonEvent = dropUndefined({ v: 1, ...body.value, cwd: ctx.cwd, ...(await whereOf((command, args, options) => pi.exec(command, args, options), ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });

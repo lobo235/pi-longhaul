@@ -33,17 +33,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
   `longhaul:lesson-text` question, and refuses a quote that leaves out a clause the user's words never mention,
-  naming it. The clause can be joined to the quote with `…`, in the old rule's own words; sending the same call
-  again says the user replaced all of it. A listener that does not answer turns the check off.
+  naming it. A whole clause of the old rule can be joined to the quote with `…`, in its own words (a rule's clauses only, and
+  `quote` stays the user's words alone); sending the same call again drops only a clause the user's words mention. A listener that does not answer turns the check off.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
-  listener that refuses that (pi-lessons-wiki does) did so after Longhaul had answered "Lesson sent", so the old rule
+  listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
-  a command or an error and points to a lift, and a lift that quotes a rule this session already sent counts as
-  withdrawing the old one.
+  a command or an error and points to a lift, and a lift that quotes a rule this session already sent counts as withdrawing the old one when the listener says it
+  is a rule sharing words with it.
 - **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
   package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
   (`C11`), slips with the shell itself (a pipe that hid an exit code, backticks inside double quotes), and progress
-  (`is now green`). Of 36 gotchas agents tried to record in test sessions, these and the machine-change check stop
+  (`is now green`). The machine-change check also reads the gotcha's text now, and sees through wrappers (`env`,
+  `sh -c`, a subshell), full paths and a script fetched and run. Of 36 gotchas agents tried to record in test sessions, these and the machine-change check stop
   15 of the 16 that were wrong and none of the 20 that were right. A small local model tried as a judge instead
   (up to 4B parameters on CPU) wrongly rejected good ones or took seconds per gotcha, so none ships.
 - **Rules quote better.** A rule may join the user's words from several messages with `…` (each part is checked,
@@ -61,6 +62,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 - Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
 - The README tool-size test read the host's own `longhaul.json`, so it failed on a host with Lessons on.
+- A Lesson's `text` or `quote` over the 2,000-character cap is refused before any check runs; 120,000 characters
+  held a session for 42 seconds.
 
 ## [v1.4.3] - 2026-12-09
 
