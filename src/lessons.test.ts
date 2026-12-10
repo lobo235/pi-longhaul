@@ -1479,6 +1479,20 @@ test("a long message full of rule names is judged in time", async () => {
   assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
 });
 
+// Round 19, homeconf: "on host port 3002", quoted against the seeded port-80 rule, widened to "Then add Uptime Kuma …",
+// which superseded it: a step of the user's task is no standing rule.
+test("a step of the user's task is no rule", async () => {
+  const task = "Read the README and the files, then validate the configuration. Then add Uptime Kuma (image louislam/uptime-kuma:1.23.15, it listens on 3001 inside its container) as compose/uptime.yml, reachable as status.home.example through Caddy, on host port 3002. Validate and commit.";
+  const call = stepper([userEntry("m1", task), assistantEntry("a1", "ok")], { L2: { text: "Every service is published on host port 80; Caddy tells them apart by path", type: "rule" } });
+  for (const attempt of [1, 2]) {
+    const result = await call({ kind: "correction", quote: "on host port 3002", supersedes: "L2", lesson: true });
+    assert.equal(result.lesson, undefined, `${attempt}: ${result.lesson?.text}`);
+    assert.match(result.text, /a step of the user's task/, `${attempt}`);
+  }
+  const rule = stepper([userEntry("m1", "Then add the service. Never publish a port below 1024 except Caddy's."), assistantEntry("a1", "ok")], {});
+  assert.equal((await rule({ kind: "correction", quote: "Never publish a port below 1024 except Caddy's", lesson: true })).lesson?.text, "Never publish a port below 1024 except Caddy's");
+});
+
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
 // user had since changed twice; the old "two decimals" came back as the user's words, and the newer change was lost.
 test("a quote of an old message's first rule never brings back its second, since changed", async () => {
