@@ -12,7 +12,7 @@ const WRITES_ALL = new Set(["rm", "rmdir", "mkdir", "touch", "chmod", "chown", "
 /** Commands that change the machine wherever they run: privilege, package managers, global installs and settings.
  * A nix profile install persists; `nix shell` / `nix-shell -p` / `nix run` last one command, so they are not listed. */
 const MACHINE_WIDE: RegExp[] = [
-  /^(?:sudo|doas)\b/,
+  /^(?:sudo|doas|pkexec|run0|sudoedit|su)\b/,
   /^(?:apt|apt-get|dnf|yum|zypper|brew|snap|apk)\s+(?:-\S+\s+)*(?:install|add|reinstall)\b/,
   /^pacman\s+-S/,
   /^(?:npm|pnpm)\s.*\s(?:-g|--global)\b/,
@@ -25,11 +25,11 @@ const MACHINE_WIDE: RegExp[] = [
   /^nix-env\s+(?:-[a-zA-Z]*i[a-zA-Z]*|--install)\b/,
   /^git\b.*\sconfig\s+(?:--global|--system)\b/,
 ];
-const PIPED_INSTALL = /\b(?:curl|wget)\b[^;&|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b/;
+const PIPED_INSTALL = /\b(?:curl|wget)\b[^;&|]*\|\s*(?:sudo\s+)?(?:env\s+)?(?:\/\S*\/)?(?:(?:ba|z|da)?sh|python[\d.]*|perl|ruby|node)\b/;
 /** A script fetched and run in one go: `$(curl …)`, `<(curl …)` or backticks. */
 const FETCH_RUN = /(?:\$\(|<\(|`)\s*(?:curl|wget)\b/;
 /** What runs a command without being it: a subshell or group opener, `!`, a shell keyword, a wrapper, or `sh -c '…'`. */
-const WRAPPER = /^(?:[({!]\s*|(?:then|do|else|exec|command|nohup|time|xargs(?:\s+-\S+)*|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|env(?:\s+-\S+)*|(?:ba|z|da)?sh\s+-c)\s+['"]?)/;
+const WRAPPER = /^(?:[({!]\s*|(?:if|elif|while|until|then|do|else|exec|command|nohup|time|xargs(?:\s+-\S+)*|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|env(?:\s+-\S+)*|(?:ba|z|da)?sh\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c)\s+['"]?)/;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=\S*\s+/;
 const REDIRECT = />>?\s*([^\s<>|;]+)/g;
 
@@ -40,7 +40,7 @@ function bare(segment: string): string {
   let command = segment.trim();
   for (let before = ""; before !== command; ) {
     before = command;
-    command = command.replace(WRAPPER, "").replace(ASSIGNMENT, "").trim();
+    command = command.replace(WRAPPER, "").replace(ASSIGNMENT, "").replace(/^\\(?=\w)/, "").replace(/^(['"])([^'"\s]+)\1(?=\s|$)/, "$2").trim();
   }
   // An absolute path names the program (/usr/bin/sudo); a relative one is the repository's own (.venv/bin/pip).
   return command.replace(/^\/\S*\//, "");
@@ -59,14 +59,17 @@ function changesMachine(segment: string, cwd: string, home: string): boolean {
   const command = bare(segment.replace(/\s*\d*>>?\s*\S+/g, ""));
   if (MACHINE_WIDE.some((pattern) => pattern.test(command))) return true;
   const [word, ...rest] = command.split(/\s+/).map((part) => part.replace(/[)}]+;?$/, ""));
-  const target = rest.findIndex((arg) => arg === "-t" || arg === "--target-directory");
-  if (WRITES_LAST.has(word) && target >= 0 && rest[target + 1]) return outside(rest[target + 1], cwd, home);
+  // -t DIR (also -rt, -Dt) and --target-directory[=]DIR name where cp, mv, ln and install write; rsync's -t is times.
+  const target = word === "rsync" ? -1 : rest.findIndex((arg) => /^-[a-zA-Z]*t$/.test(arg) || arg === "--target-directory");
+  const targetDir = rest.find((arg) => arg.startsWith("--target-directory="))?.slice("--target-directory=".length) ?? (target >= 0 ? rest[target + 1] : undefined);
+  if (WRITES_LAST.has(word) && targetDir) return outside(targetDir, cwd, home);
   const paths = rest.filter((arg) => !arg.startsWith("-"));
   if (WRITES_LAST.has(word)) return paths.length >= 2 && outside(paths[paths.length - 1], cwd, home);
   return WRITES_ALL.has(word) && paths.some((arg) => outside(arg, cwd, home));
 }
 
-const SEGMENTS = /&&|\|\||[;|\n]/;
+/** Where one command ends and another starts: && || ; | & (not in 2>&1 or &>), a newline, $( <( and a backtick. */
+const SEGMENTS = /&&|\|\||(?<![>&])&(?![>&])|\$\(|<\(|`|[;|\n]/;
 const isPath = (word: string) => word === "." || /^\.{0,2}\//.test(word);
 /** Flags whose value is a file of requirements or the project itself, not a package. */
 const FILE_FLAGS = new Set(["-r", "--requirement", "-c", "--constraint", "-e", "--editable"]);
@@ -109,7 +112,7 @@ export function machineChange(command: string, cwd: string, home: string): strin
   return command.split(SEGMENTS).map((segment) => segment.trim()).find((segment) => segment && changesMachine(segment, cwd, home));
 }
 
-const PROSE_PATH = /(?:^|[\s`'"(=,])((?:~|\$HOME|\$\{HOME\})(?:\/[^\s`'")\],;]*)?|\/(?:usr|opt|etc|var|home|root|bin|sbin|lib|lib64|srv|mnt|media|snap|nix)(?:\/[^\s`'")\],;]*)?)/g;
+const PROSE_PATH = /(?:^|[\s`'"(=,])((?:~(?=\/|[\s`'")\],;]|$)|\$HOME|\$\{HOME\})(?:\/[^\s`'")\],;]*)?|\/(?:usr|opt|etc|var|home|root|bin|sbin|lib|lib64|srv|mnt|media|snap|nix)(?:\/[^\s`'")\],;]*)?)/g;
 
 /**
  * The first path in `text` that lies outside the repository, /tmp and /dev: a gotcha naming one describes this machine,

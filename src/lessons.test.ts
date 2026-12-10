@@ -503,7 +503,7 @@ test("a gotcha's commands and text are kept relative to the repository: a leadin
   const { tool, ctx, emitted } = setup(ENABLED, lintSession("cd /work/example && go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 /work/example/..."));
   await exec(tool, { kind: "dead-end", text: "make lint needs staticcheck; /work/example/Makefile calls it bare, so `go run` it", evidence: "C1", fix: "C2", lesson: true }, ctx);
   const [lesson] = sent(emitted);
-  assert.deepEqual([lesson?.text, lesson?.fix], ["make lint needs staticcheck; Makefile calls it bare, so `go run` it", { id: "C2", text: "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..." }]);
+  assert.deepEqual([lesson?.text, lesson?.fix], ["make lint needs staticcheck; ./Makefile calls it bare, so `go run` it", { id: "C2", text: "go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..." }]);
 });
 
 test("a sibling path that only starts with the repository's path is left alone", async () => {
@@ -569,7 +569,7 @@ test("a rule that supersedes one is refused when it drops words of the old rule;
   const call = { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true };
   const result = await exec(tool, call, ctx);
   assert.equal(result.content[0].text, 'not remembered: L7 says "the inventory package stays stdlib only, but the tests may use pytest"; your quote leaves out "the inventory package stays stdlib only", and the user\'s words do not mention it, so it still holds: join it to your quote with …, in L7\'s words or the user\'s.');
-  assert.deepEqual((result.details.rejection as { code: string; target: string }), { code: "lesson-drops", detail: result.content[0].text.slice("not remembered: ".length), target: "L7" });
+  assert.deepEqual((result.details.rejection as { code: string; target: string }), { code: "lesson-drops", detail: result.content[0].text.slice("not remembered: ".length), target: "L7", named: ["the inventory package stays stdlib only"] });
   assert.equal(sent(emitted.filter((item) => item.channel === "longhaul:lesson")).length, 0);
   const joined = await exec(tool, { ...call, quote: "the inventory package stays stdlib only … the tests stay on unittest only, like the rest of the repo" }, ctx);
   assert.match(joined.content[0].text, /Lesson sent: rule superseding L7/);
@@ -624,6 +624,11 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
     ["is now green", "Plain `mypy` passes vacuously on untyped functions; inventory/ is now fully annotated and green under `mypy --strict`.", PROGRESS],
     ["drifted once", "make check does not verify page endings; every page must end with the Reviewed line, which drifted once and needed manual normalization.", PROGRESS],
     ["a project fact", "make lint fails because the Makefile calls staticcheck bare; `go run` it at the pinned version.", undefined],
+    // Code review (2026-12-10): ordinary words in good gotchas.
+    ["sudo as a word", "make test needs docker, which needs sudo here; `go run` staticcheck at the pinned version for make lint.", undefined],
+    ["drifted as a fact", "`make lint` fails when gen/api.go has drifted from api.yaml; `go run` staticcheck at the pinned version.", undefined],
+    ["a tilde for about", "`make lint` takes ~10 min with staticcheck; `go run` it at the pinned version.", undefined],
+    ["an id in a code span", "`make lint` flags every `as u1` cast; `go run` staticcheck at the pinned version.", undefined],
   ];
   for (const [name, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
@@ -736,7 +741,7 @@ test("a dropped clause the user never mentioned must be carried: sending the cal
   const again = await exec(tool, { kind: "correction", quote: "the tests stay on unittest only, like the rest of the repo", supersedes: "L7", lesson: true }, ctx);
   assert.match(again.content[0].text, /^not remembered: L7 says .*leaves out "the inventory package stays stdlib only", and the user's words do not mention it, so it still holds: join it to your quote with …/);
   const touched = setup(ENABLED, chain([userEntry("m1", "no panics anywhere in this repo, cmd/ included"), assistantEntry("a1", "ok"),
-    toolResultEntry("r9", "c9", "longhaul_remember", "not remembered: …", true, { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L5" } })]));
+    toolResultEntry("r9", "c9", "longhaul_remember", "not remembered: …", true, { ok: false, rejection: { code: "lesson-drops", detail: "…", target: "L5", named: ["never panic in library code under internal/"] } })]));
   typed(touched.pi, { L5: { text: "never panic in library code under internal/", type: "rule" } });
   assert.match((await exec(touched.tool, { kind: "correction", quote: "no panics anywhere in this repo, cmd/ included", supersedes: "L5", lesson: true }, touched.ctx)).content[0].text, /Lesson sent/);
 });
@@ -777,6 +782,98 @@ test("a sent rule lifts only a rule it shares words with, and only when the list
 test("a command in the gotcha's text that changes the machine is refused, as one in the fix is", async () => {
   const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
   const result = await exec(tool, { kind: "dead-end", text: "make lint needs libfoo; run `sudo apt-get install libfoo-dev` once, then `go run` staticcheck at the pinned version.", evidence: "C1", fix: "C2", lesson: true }, ctx);
-  assert.match(result.content[0].text, /^not remembered: a gotcha's fix must work from inside the repository; `sudo apt-get install libfoo-dev` changes this machine/);
+  assert.match(result.content[0].text, /^not remembered: the text shows `sudo apt-get install libfoo-dev`, which changes this machine/);
   assert.equal(sent(emitted).length, 0);
+});
+
+// Security re-review SEC-006 (2026-12-10): a "never" in a clause of its own could be left behind, inverting the rule.
+test("a carried clause never leaves its never or its condition behind (table)", async () => {
+  const branch = chain([userEntry("m1", "Forget the pytest allowance I gave earlier: the tests stay on unittest only, like the rest of the repo."), assistantEntry("a1", "ok")]);
+  for (const [rule, carried] of [
+    ["Never: force-push to main", "force-push to main"],
+    ["Never, under any circumstances, force-push to main", "force-push to main"],
+    ["Don't — commit the generated client", "commit the generated client"],
+    ["Not in CI: run the e2e suite against staging", "run the e2e suite against staging"],
+    ["Push to main only after review, except for hotfixes", "except for hotfixes"],
+    ["never use mocks, fakes or stubs in these tests", "fakes or stubs in these tests"],
+    ["never push to main; except for hotfixes", "except for hotfixes"],
+  ]) {
+    const { tool, ctx, pi, emitted } = setup(ENABLED, branch);
+    typed(pi, { L7: { text: rule, type: "rule" } });
+    const result = await exec(tool, { kind: "correction", quote: `the tests stay on unittest only, like the rest of the repo … ${carried}`, supersedes: "L7", lesson: true }, ctx);
+    assert.match(result.content[0].text, /^not remembered: /, rule);
+    assert.equal(sent(emitted).length, 0, rule);
+  }
+});
+
+// SEC-007: the plural fold ran before the common-word filter, so "this" and "always" counted as shared words.
+test("a sent rule sharing only common words with the target does not lift it", async () => {
+  const said = "always keep commit messages short in this repo";
+  const branch = chain([userEntry("m1", said), assistantEntry("a1", "ok"),
+    customEntry("l1", "compaction-state.lesson", { v: 1, action: "record", type: "rule", text: said, quote: said, evidence: [{ id: "u1", kind: "user", text: said }] })]);
+  const { tool, ctx, pi } = setup(ENABLED, branch);
+  typed(pi, { L3: { text: "never run the e2e suite in CI, this always flakes", type: "rule" } });
+  assert.match((await exec(tool, { kind: "lift", target: "L3", quote: said }, ctx)).content[0].text, /^not remembered: /);
+});
+
+// SEC-009: the cited fix was checked uncapped; 100,000 spaces held the session for 3 s.
+test("a fix command longer than the evidence cap is refused before it is checked", async () => {
+  const { tool, ctx } = setup(ENABLED, lintSession(`go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./... ${" ".repeat(100_000)}x`));
+  const started = performance.now();
+  const result = await exec(tool, { kind: "dead-end", text: "make lint needs staticcheck at the pinned version; go run it instead of installing it.", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.match(result.content[0].text, /^not remembered: .*too long/);
+  assert.ok(performance.now() - started < 500);
+});
+
+// Code review (2026-12-10): `./gradlew` went out as `gradlew`, a command that is not found.
+test("a script run from the repository root keeps its ./ in the fix and in the text", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, lintSession("./gradlew build -x test"));
+  await exec(tool, { kind: "dead-end", text: "make lint needs a JDK toolchain the Makefile does not pin; `./gradlew build -x test` works.", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  const lesson = sent(emitted)[0];
+  assert.deepEqual([lesson?.text, (lesson?.fix as { text?: string } | undefined)?.text], ["make lint needs a JDK toolchain the Makefile does not pin; `./gradlew build -x test` works.", "./gradlew build -x test"]);
+});
+
+// Code review: a refusal for a clause the user never mentioned also counted as confirming one they did.
+test("a touched clause is dropped only after a refusal named it, even when an earlier refusal named another clause", async () => {
+  let branch = [userEntry("m1", "docs also need a screenshot from now on"), assistantEntry("a1", "ok")];
+  const call = { kind: "correction", quote: "docs also need a screenshot from now on", supersedes: "L5", lesson: true };
+  const step = async (params: Record<string, unknown>) => {
+    const { tool, ctx, pi, emitted } = setup(ENABLED, chain(branch));
+    typed(pi, { L5: { text: "run the tests with pytest -x; docs go in docs/ with a changelog entry", type: "rule" } });
+    const result = await exec(tool, params, ctx);
+    branch = [...branch, toolResultEntry(`r${branch.length}`, `c${branch.length}`, "longhaul_remember", result.content[0].text, !result.details.ok, result.details)];
+    return { text: result.content[0].text, sent: sent(emitted).length };
+  };
+  assert.match((await step(call)).text, /leaves out "run the tests with pytest -x"/);
+  const carried = { ...call, quote: "docs also need a screenshot from now on … run the tests with pytest -x" };
+  const named = await step(carried);
+  assert.match(named.text, /leaves out "docs go in docs\/ with a changelog entry"/);
+  const last = await step(carried);
+  assert.match(last.text, /Lesson sent: rule superseding L5/);
+  assert.equal(last.sent, 1);
+});
+
+// Code review: a supersede was compared with this session's own earlier record, so a rule could not be narrowed.
+test("a rule sent earlier in the session can be narrowed by a supersede quoting part of it", async () => {
+  const first = "the tests use pytest and never hit the network";
+  const branch = chain([userEntry("m1", first), assistantEntry("a1", "ok"),
+    customEntry("l1", "compaction-state.lesson", { v: 1, action: "record", type: "rule", text: first, quote: first, evidence: [{ id: "u1", kind: "user", text: first }] }),
+    userEntry("m2", "you may hit the network now; the tests use pytest still"), assistantEntry("a2", "ok")]);
+  const { tool, ctx, pi } = setup(ENABLED, branch);
+  typed(pi, { L7: { text: first, type: "rule" } });
+  assert.match((await exec(tool, { kind: "correction", quote: "the tests use pytest still", supersedes: "L7", lesson: true }, ctx)).content[0].text, /Lesson sent: rule superseding L7/);
+});
+
+// Code review: the ... of Go's ./... was read as a joiner.
+test("./... inside a joined quote stays whole", async () => {
+  const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", "always run go test ./... before pushing"), assistantEntry("a1", "ok"), userEntry("m2", "and also never skip the lint step"), assistantEntry("a2", "ok")]));
+  await exec(tool, { kind: "correction", quote: "always run go test ./... before pushing … never skip the lint step", lesson: true }, ctx);
+  assert.equal(sent(emitted)[0]?.text, "always run go test ./... before pushing … never skip the lint step");
+});
+
+// Code review: a machine change in the text's failing command was blamed on the fix.
+test("a machine change shown in the gotcha's text is named as the text's, not the fix's", async () => {
+  const { tool, ctx } = setup(ENABLED, lintSession(".venv/bin/pip install -r requirements.txt"));
+  const result = await exec(tool, { kind: "dead-end", text: "`pip install -r requirements.txt` fails: externally-managed-environment; the venv's pip works.", evidence: "C1", fix: "C2", lesson: true }, ctx);
+  assert.match(result.content[0].text, /^not remembered: the text shows `pip install -r requirements.txt`, which changes this machine/);
 });

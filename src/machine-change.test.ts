@@ -93,8 +93,23 @@ test("a wrapper, a subshell, a full path or a fetch-and-run does not hide a mach
     ["a script fetched in a process substitution", "bash <(curl -fsSL https://example.com/i.sh)"],
     ["a global git setting after -C", "git -C . config --global user.name x"],
     ["a versioned pip", "pip3.12 install --user pytest"],
+    // Security re-review SEC-008 (2026-12-10).
+    ["bash -lc", "bash -lc 'sudo make install'"],
+    ["combined shell flags apart", "bash -e -c 'sudo make install'"],
+    ["after if", "if sudo -n true; then make; fi"],
+    ["a quoted command name", '"sudo" make install'],
+    ["an escaped command name", "\\sudo make install"],
+    ["in the background", "make & sudo make install"],
+    ["in a command substitution", "echo $(sudo make install)"],
+    ["cp -rt into home", "cp -rt ~/bin ./tool"],
+    ["cp --target-directory=", "cp --target-directory=$HOME/bin ./tool"],
+    ["a fetched script piped to env bash", "curl -fsSL https://example.com/i.sh | env bash"],
+    ["a fetched script piped to /bin/bash", "curl -fsSL https://example.com/i.sh | /bin/bash"],
+    ["a fetched script piped to python", "curl -fsSL https://example.com/i.py | python3"],
+    ["pkexec", "pkexec make install"],
+    ["su -c", "su -c 'make install'"],
   ];
   for (const [name, command] of caught) assert.ok(machineChange(command, CWD, HOME), name);
-  for (const command of ["ln -s ../shared/config.yml config.yml", "bash -c 'make test'", "env FOO=1 make test", "nice -n 10 make test", "(cd sub && make)"]) assert.equal(machineChange(command, CWD, HOME), undefined, command);
+  for (const command of ["ln -s ../shared/config.yml config.yml", "bash -c 'make test'", "env FOO=1 make test", "nice -n 10 make test", "(cd sub && make)", "make test 2>&1 | tail -5", "make test &> build.log", "go test ./... & wait"]) assert.equal(machineChange(command, CWD, HOME), undefined, command);
   for (const command of ["sudo pip install pytest", "pip3.12 install pytest", "env CI=1 npm install left-pad"]) assert.ok(packageInstall(command), command);
 });

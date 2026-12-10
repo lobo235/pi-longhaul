@@ -23,8 +23,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - **New Lessons and changes to Lessons are capped apart.** `lessons.perSession` (5) now bounds new Lessons, and as
   many changes (`supersedes`, `obsolete`, a lift) separately: a session that retired two wrong Lessons could no
   longer record the rule that replaced them. The answer counts each (`1 of 5 new this session`).
-- **Lesson calls the model got wrong now land, or say how to.** An evidence or fix id with an explanation after it
-  (`E1: open testdata/…`) counts as the id; `supersedes` asks for a Lesson without `lesson: true` (it was kept for
+- **Lesson calls the model got wrong now land, or say how to.** An evidence or fix id with an explanation after it (`E1: open testdata/…`) counts as the id, on every
+  `longhaul_remember` call, Lessons on or off; `supersedes` asks for a Lesson without `lesson: true` (it was kept for
   the session only, silently); a session record's id where a Lesson id belongs (`supersedes: R2`) is named as such;
   a lift or `obsolete` refused on words that replaced a rule rather than withdrew it points to `supersedes`; and a
   gotcha that names another Lesson (`L1's copy no longer works`) is refused with `supersedes` offered instead.
@@ -32,9 +32,10 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - **A rule that supersedes another keeps what still holds.** Every long test run lost part of a rule this way:
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
-  `longhaul:lesson-text` question, and refuses a quote that leaves out a clause the user's words never mention,
-  naming it. A whole clause of the old rule can be joined to the quote with `…`, in its own words (a rule's clauses only, and
-  `quote` stays the user's words alone); sending the same call again drops only a clause the user's words mention. A listener that does not answer turns the check off.
+  `longhaul:lesson-text` question, and refuses a quote that leaves out a clause of it, naming it. A whole clause of the old rule can be
+  joined to the quote with `…`, in its own words (a rule's clauses only, kept with their `never` or condition, and
+  `quote` stays the user's words alone); sending the call again drops only a clause the user's words mention and a
+  refusal named. A listener that does not answer turns the check off.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
@@ -64,6 +65,12 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - The README tool-size test read the host's own `longhaul.json`, so it failed on a host with Lessons on.
 - A Lesson's `text` or `quote` over the 2,000-character cap is refused before any check runs; 120,000 characters
   held a session for 42 seconds.
+- A gotcha's fix run from the repository root (`./gradlew`, `./configure`) kept its `./`; it went out without it, a
+  command a later session could not find. A fix longer than 4,000 characters is refused before it is checked.
+- Go's `./...` inside a joined quote is no longer read as the `…` that joins two quotes.
+- A rule this session sent can be narrowed by a supersede quoting part of it; it was refused as a repeat.
+- Good gotchas are no longer refused over ordinary words: "needs sudo here", "has drifted from", "takes ~10 min", or a
+  session id inside a code span (`as u8`).
 
 ## [v1.4.3] - 2026-12-09
 

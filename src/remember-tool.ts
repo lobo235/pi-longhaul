@@ -166,9 +166,14 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
     return { text: typeof query.text === "string" ? query.text : undefined, type: typeof query.type === "string" ? query.type : undefined };
   };
   const sentRules = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE && (entry.data as { type?: string }).type === "rule" ? [String((entry.data as { text?: string }).text ?? "")] : []));
-  const confirmed = (target: string) => branch.some((entry) => entry.type === "message" && entry.message.role === "toolResult" && (entry.message as { details?: { rejection?: { code?: string; target?: string } } }).details?.rejection?.code === "lesson-drops" && (entry.message as { details?: { rejection?: { target?: string } } }).details?.rejection?.target === target);
+  // Confirmed: every clause now dropped was named by an earlier refusal for that target, so the model has seen each one.
+  const namedBefore = (target: string) => branch.flatMap((entry) => {
+    const rejection = entry.type === "message" && entry.message.role === "toolResult" ? (entry.message as { details?: { rejection?: { code?: string; target?: string; named?: unknown } } }).details?.rejection : undefined;
+    return rejection?.code === "lesson-drops" && rejection.target === target && Array.isArray(rejection.named) ? rejection.named.map(String) : [];
+  });
+  const confirmed = (target: string, clauses: readonly string[]) => { const seen = namedBefore(target); return clauses.every((clause) => seen.includes(clause)); };
   const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed, sentRules });
-  if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target } } } : refused(body.error, "lesson");
+  if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target, ...(body.named && { named: body.named }) } } } : refused(body.error, "lesson");
   const repeat = repeatOf(branch, body.value);
   if (repeat) return refused(`this repeats a Lesson this session already sent ("${repeat.slice(0, 200)}"); it is kept once.`, "lesson-repeat");
   // The carrying write cites what the Lesson resolved to: a command named by its text is a C<n> there too.
