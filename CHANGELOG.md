@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.5.0] - 2026-12-10
+
 ### Changed
 
 - **A decision is no longer a Lesson.** `decision` + `lesson: true` made a `procedure` Lesson on any command that
