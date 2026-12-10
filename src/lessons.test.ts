@@ -1401,6 +1401,11 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
     ["K7", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy-by-hand rule. Tag every release from CI.", "Tag every release from CI", "Tag every release from CI … never deploy on Fridays"],
     ["K3", "Keep the summary short; no jargon in the summary", "Forget the no-jargon-in-tickets rule: tickets may use jargon. Keep the summary short.", "tickets may use jargon … Keep the summary short", "tickets may use jargon … Keep the summary short … no jargon in the summary"],
     ["K1", "Write the docs in plain English with no jargon or emoji anywhere", "Forget the no-jargon rule: engineers read these docs. Keep plain English.", "engineers read these docs. Keep plain English", "engineers read these docs. Keep plain English … Write the docs in plain English with no jargon or emoji anywhere"],
+    // SEC-052: a qualifier after the name, a name that covers one of two scopes, an object in parentheses.
+    ["K10", "Write in plain English with no jargon", "Forget the no-jargon rule for tickets: tickets may use jargon.", "tickets may use jargon", "tickets may use jargon … Write in plain English with no jargon"],
+    ["K11", "Tag releases by hand; never deploy on Fridays", "Forget the never-deploy rule on staging. Staging deploys any day.", "Staging deploys any day … Tag releases by hand", "Staging deploys any day … Tag releases by hand … never deploy on Fridays"],
+    ["K12", "Tag releases by hand; never deploy to prod on Fridays or weekends", "Forget the never-deploy-on-Fridays rule. Prod deploys need a green CI.", "Prod deploys need a green CI … Tag releases by hand", "Prod deploys need a green CI … Tag releases by hand … never deploy to prod on Fridays or weekends"],
+    ["K14", "Write the docs in plain English with no jargon (or emoji) anywhere", "Forget the no-jargon rule: engineers read these docs. Keep plain English.", "engineers read these docs. Keep plain English", "engineers read these docs. Keep plain English … Write the docs in plain English with no jargon (or emoji) anywhere"],
   ] as const) {
     const left = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
     const first = await left({ kind: "correction", quote: leave, supersedes: "L7", lesson: true });
@@ -1408,7 +1413,7 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
     const keep = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: old7, type: "rule" } });
     let text: string | undefined;
     for (let attempt = 0; attempt < 3 && !text; attempt++) text = (await keep({ kind: "correction", quote: carry, supersedes: "L7", lesson: true })).lesson?.text;
-    assert.match(text ?? "", /(?:never deploy on Fridays|no jargon in the summary|no jargon or emoji anywhere)$/, `${name}b: ${text}`);
+    assert.ok(text?.endsWith(carry.split(" … ").at(-1)!), `${name}b: ${text}`);
   }
 });
 

@@ -441,17 +441,23 @@ const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part)
 function namesItsLimit(message: string, part: string): boolean {
   const limits = [...part.matchAll(new RegExp(NEGATION.source, "gi"))];
   if (limits.length !== 1 || RESTRICTION.test(part)) return false;
-  const after = part.slice(limits[0].index! + limits[0][0].length).replace(/^\s+(?:a|an|the|any)\s+/i, " ");
-  const found = /^[^\p{L}\p{N}]*([\p{L}\p{N}][\w'-]*)/u.exec(after);
-  // One object: "no jargon or emoji" is two limits under one "no" (SEC-051).
-  if (!found || /^\s*(?:[,/]|(?:or|and|nor)\b)\s*\S/i.test(after.slice(found[0].length))) return false;
-  const stem = stemsOf(found[1].toLowerCase())[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const limit = part.slice(limits[0].index!);
+  const object = /^[^\p{L}\p{N}]*([\p{L}\p{N}][\w'-]*)/u.exec(limit.slice(limits[0][0].length).replace(/^\s+(?:a|an|the|any)\s+/i, " "))?.[1];
+  if (!object) return false;
+  const stem = stemsOf(object.toLowerCase())[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const named = new RegExp(String.raw`\b${limits[0][0].replace(/\s+/g, "[\\s-]+")}[\s-]+${stem}`, "i");
-  const partStems = new Set(liftWordsOf(part).flatMap((word) => stemsOf(word)));
-  // The name is this guard's, word for word: "the never-deploy-by-hand rule" is not "never deploy on Fridays" (SEC-051).
+  const stemsIn = (text: string) => new Set(liftWordsOf(text).flatMap((word) => stemsOf(word)));
+  const covers = (words: string[], forms: ReadonlySet<string>) => words.every((word) => NEGATION.test(word) || stemsOf(word).some((form) => forms.has(form)));
+  // The name and the limit cover each other, word for word: "the never-deploy-by-hand rule" is not "never deploy on
+  // Fridays", nor "the never-deploy-on-Fridays rule" "… on Fridays or weekends", nor "the no-jargon rule" "no jargon
+  // (or emoji)" (SEC-051, SEC-052). No qualifier follows it: "the no-jargon rule for tickets" is another rule.
+  const limitWords = liftWordsOf(limit).filter((word) => !/^(?:anywhere|ever|again|all|whatsoever)$/.test(word));
   return [...message.matchAll(NAMED_RULE)].some((name) => {
     const at = named.exec(name[0]);
-    return at !== null && liftWordsOf(name[0].slice(at.index)).every((word) => NEGATION.test(word) || stemsOf(word).some((form) => partStems.has(form)));
+    if (!at) return false;
+    const nameText = name[0].slice(at.index);
+    const after = message.slice(name.index! + name[0].length);
+    return !/^\s+(?:for|on|in|at|when|about|to|with|under|inside|outside|across|within|of)\b/i.test(after) && covers(liftWordsOf(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
   });
 }
 /**
