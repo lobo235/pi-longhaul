@@ -219,8 +219,8 @@ the session (a web page, a README, another agent's message) could try to plant a
   - `obsolete`, `supersedes` and a lift of `L<n>` name a Lesson Longhaul does not hold. It checks only that the evidence
     exists and, for a lift, that the user's message withdraws something. Everything the user typed in that message,
     a skill's text left out, goes out as the evidence. For `supersedes` it asks the listener for the old rule's words
-    (`longhaul:lesson-text`), and a whole clause of an old rule may be carried into the new rule's `text` beside the user's words; `quote` and the evidence stay the user's words alone, so the listener can tell what was carried and check it against the rule it holds. A lift that quotes a rule this session sent retires `L<n>` though the user's message withdraws nothing in so many words, when the listener says `L<n>` is a rule sharing two words with it; the listener should judge that against the rule it holds. Any
-    extension can answer the question too, which at worst refuses a supersede, lets a rule carry words that extension chose, or lets a lift retire a rule.
+    (`longhaul:lesson-text`), and a whole clause of an old rule may be carried into the new rule's `text` beside the user's words; `quote` and the evidence stay the user's words alone, so the listener can tell what was carried and check it against the rule it holds. Any
+    extension can answer the question too, which at worst refuses a supersede or lets a rule carry words that extension chose.
   - Any extension in the same pi process can emit `longhaul:lesson` itself.
 
   So a listener should show every Lesson as an untrusted note that the user's live instructions override, with its

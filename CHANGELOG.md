@@ -32,15 +32,16 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - **A rule that supersedes another keeps what still holds.** Every long test run lost part of a rule this way:
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
-  `longhaul:lesson-text` question, and refuses a quote that leaves out a clause of it, naming it. A whole clause of the old rule can be
-  joined to the quote with `…`, in its own words (a rule's clauses only, kept with their `never` or condition, never one the user's words speak about, and
-  `quote` stays the user's words alone); sending the call again drops only a clause the user's words mention and a
-  refusal named. A listener that does not answer turns the check off.
+  `longhaul:lesson-text` question, and refuses a new rule that leaves out a part of the old one (a sentence, a
+  `;`-separated piece, a side of `, but`) without naming it first. A part the user's words never mention must be
+  joined back with `…`, in its own words; one they speak about is dropped once a refusal named it. A part is never
+  split at a comma, a colon or a dash, so a carried part keeps its `never` and its condition, and a part the user's
+  quoted words speak about is not carried unless it is a guard. `quote` stays the user's words alone. A listener
+  that does not answer turns the check off.
 - **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
   listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
   stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
-  a command or an error and points to a lift, and a lift that quotes a rule this session already sent counts as withdrawing the old one when the listener says it
-  is a rule sharing words with it.
+  a command or an error and points to a lift, and to a correction that `supersedes` it when the user's words replaced the rule rather than withdrew it.
 - **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
   package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
   (`C11`), slips with the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double

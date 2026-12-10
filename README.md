@@ -264,18 +264,18 @@ that opens on `it`, `they` or `that is` is refused, since read alone it names no
 already sent is refused as a repeat, unless a change to a Lesson came after it. With Lessons on, a correction kept
 without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
-supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new quote leaves out a clause of it, the call is refused with the clause named. A clause is split at `;`, `:`
-and dashes, and at a comma only before `but` or an example, so a list stays with its `never`, and never inside quotes; a clause with no words
-of its own (`Never:`) belongs to the next one, and one that opens with a condition (`except …`) to the one before. A
-whole clause of the old rule can be joined to the quote with `…` in its own words, as long as one part is still the
-user's; only a rule's clauses are carried, never a gotcha's, and never one the user's words speak about: their
-words decide that clause, so it is dropped, or quoted from what they said. Sending the call again after a refusal
-that named such a clause drops it. One their words never mention still holds,
-and sending the call again does not drop it; nor does it drop a negated clause while another clause is carried. A
-clause that only gives an example (`like the existing pages`) need not be carried. A listener that does not answer turns this check off. When the
-listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user retires a rule, with a
-lift. A lift quoting a rule this session already sent counts as withdrawing, when the listener says `L<n>` is a rule
-sharing words with it: the user's new rule replaced the old one, even when it withdraws nothing in so many words. A refused lift or
+supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
+A part is a sentence of the old rule, a `;`-separated piece of it, or one side of `, but`; a part that opens with a
+condition (`only after …`, `except …`, `as long as …`) belongs to the one before, and a separator inside quotes is
+the quote's. A part counts as kept only when the new rule holds it word for word, so nothing is dropped unnamed. A
+part the user's words never mention still holds: the refusal says to join it to the quote with `…`, in its own words,
+as long as one part of the quote is still the user's (only a rule's parts are carried, never a gotcha's). A part
+their words speak about, they may have changed or withdrawn: once a refusal named it, leaving it out drops it; a guard
+(`never …`) counts as spoken about only on two shared words. Carrying a part the user's quoted words speak about (two
+words or more) is refused unless it is a guard: their words decide it. A listener that does not answer turns these
+checks off. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
+retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
+`supersedes` it. A refused lift or
 `obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
 change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
@@ -302,13 +302,12 @@ left out), so the listener can judge it against the rule it holds.
 Listen with `pi.events.on("longhaul:lesson", handler)`. Longhaul also records each write on the transcript as a
 `compaction-state.lesson` entry, which is what the per-session cap counts.
 
-Before a rule supersedes `L<n>`, before `obsolete` of `L<n>`, and before a lift of `L<n>`, Longhaul emits `longhaul:lesson-text` with
+Before a rule supersedes `L<n>` and before `obsolete` of `L<n>`, Longhaul emits `longhaul:lesson-text` with
 `{ "v": 1, "id": "L3" }` and reads the same object back right after: a listener that knows `L3` sets `text` to its
 words and `type` to `rule` or `gotcha`, synchronously, before its first `await` (pi's event bus calls listeners in
 order, in the same tick). Leave both unset for a Lesson you do not hold or that is no longer active. Longhaul never
-asks for anything else. An answer can make it refuse a call, let the model carry that rule's own clauses forward, or
-let a lift that quotes a rule this session sent retire it; a listener should judge each change against the Lesson
-it holds.
+asks for anything else. An answer can make it refuse a call or let the model carry that rule's own parts forward; a
+listener should judge each change against the Lesson it holds.
 
 ## Configuration
 
