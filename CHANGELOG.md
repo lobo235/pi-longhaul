@@ -105,6 +105,11 @@ entries and log event types. Rendered state text, prompt wording and section lay
   command a later session could not find. A fix longer than 4,000 characters is refused before it is checked.
 - Go's `./...` inside a joined quote is no longer read as the `…` that joins two quotes.
 - A rule this session sent can be narrowed by a supersede quoting part of it; it was refused as a repeat.
+- A rule that reverses one this session sent ("Run failed deploys by hand" after "Never run …"), or whose words sit
+  inside another's ("run" in "rerun"), is no longer refused as a repeat.
+- A guard is no longer dropped without a question when the user's "forget the … rule" sentence rides in the quote,
+  and one left out where the quote does not speak about it is kept when joined back (it was refused both ways).
+- A list heading in `**` marks is stored once.
 - Good gotchas are no longer refused over ordinary words: "needs sudo here", "has drifted from", "takes ~10 min", or a
   session id inside a code span (`as u8`).
 
