@@ -465,12 +465,16 @@ function namesItsLimit(whole: string, part: string): boolean {
     const said = namingWords(`${message.slice(clauseStart, from)} ${message.slice(to, clauseEnd)}`).filter((word) => !WITHDRAWING.test(word));
     // Past its clause, to the end of the paragraph (a colon's list, an ellipsis, "Hotfixes only."), a scope word still
     // scopes it; a reason does not ("…: engineers read these docs").
-    const paragraph = rest.slice(0, rest.search(/\n\s*\n|$/));
-    return !said.length && !namingWords(paragraph).some((word) => SCOPE_WORD.test(word)) && covers(namingWords(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
+    // A list a colon opens after a blank line is still its paragraph's.
+    const [paragraph = "", next = ""] = rest.split(/\n\s*\n/, 2);
+    const scoped = (/:\s*$/.test(paragraph) ? `${paragraph} ${next}` : paragraph).toLowerCase().match(/[\p{L}\p{N}]+/gu)?.some((word) => SCOPE_WORD.test(word) || SCOPE_PAST.test(word));
+    return !said.length && !scoped && covers(namingWords(nameText), stemsIn(part)) && covers(limitWords, stemsIn(nameText));
   });
 }
 /** Words that can name or scope a rule: lift-words' content words, any scope word, and a short word such as "EU". */
 const SCOPE_WORD = /^(?:for|on|in|at|during|until|till|except|unless|if|when|whenever|but|only|after|before|between|beyond|within|while|where)$/;
+/** Past the clause, these scope it too ("; hotfixes are exempt", ". Outside prod, that is."), SEC-052. */
+const SCOPE_PAST = /^(?:exempt(?:ed)?|except(?:ed|ing)?|excluding|outside|inside|just|solely|exclusively|besides|apart|aside|other|not)$/;
 const SMALL_WORD = new Set(["a", "an", "i", "me", "we", "us", "my", "it", "is", "to", "of", "by", "as", "so", "or", "no", "do", "be", "up", "ok", "oh"]);
 const WITHDRAWING = /^(?:drop|dropped|remove|removed|retire|retired|delete|deleted)$/;
 function namingWords(text: string): string[] {
