@@ -1501,16 +1501,23 @@ test("a step of the user's task is no rule", async () => {
 });
 
 // Ponytail review: a withdrawal by name the model quotes holds the guard's words, so it counted as carrying it.
-test("a withdrawal quoted with the rule does not keep the guard it withdraws", async () => {
-  for (const said of ["For now, forget the never-deploy-on-Fridays rule. Tag every release from CI.", "For hotfixes, forget the never-deploy-on-Fridays rule. Tag every release from CI."]) {
-    const call = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], { L7: { text: "Tag releases by hand; never deploy on Fridays", type: "rule" } });
-    for (const attempt of [1, 2]) {
-      const left = await call({ kind: "correction", quote: "Tag every release from CI", supersedes: "L7", lesson: true });
-      assert.ok(!left.lesson || /never deploy on Fridays/.test(left.lesson.text ?? "x"), `${said} ${attempt}: ${left.lesson?.text}`);
-      if (left.lesson) return;
-    }
-    const kept = await call({ kind: "correction", quote: "Tag every release from CI … never deploy on Fridays", supersedes: "L7", lesson: true });
-    assert.ok(kept.lesson?.text?.endsWith("never deploy on Fridays"), `${said}: ${kept.text}`);
+test("a guard withdrawn by its name is asked about, never dropped unasked, and the question decides", async () => {
+  const L7 = { L7: { text: "Tag releases by hand; never deploy on Fridays", type: "rule" } };
+  for (const said of ["For now, forget the never-deploy-on-Fridays rule. Tag every release from CI.", "For hotfixes, forget the never-deploy-on-Fridays rule. Tag every release from CI.", "Forget the never-deploy-on-Fridays rule. Tag every release from CI on main."]) {
+    const left = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], L7);
+    // The honest leave-out quotes the user's withdrawal with the new words.
+    const quote = `${said.split(". ")[0]} … ${said.split(". ")[1].replace(/\.$/, "")}`;
+    const asked = await left({ kind: "correction", quote, supersedes: "L7", lesson: true });
+    assert.equal(asked.lesson, undefined, `${said}: ${asked.lesson?.text}`);
+    assert.match(asked.text, /"never deploy on Fridays", which the user's quoted words speak about/, said);
+    // Left out again after the question, it is dropped, and the user's own withdrawal stays in the rule.
+    const dropped = await left({ kind: "correction", quote, supersedes: "L7", lesson: true });
+    assert.match(String(dropped.lesson?.text), /forget the never-deploy-on-Fridays rule/i, `${said}: ${dropped.text}`);
+    assert.doesNotMatch(String(dropped.lesson?.text), /never deploy on Fridays$/, said);
+    const keep = stepper([userEntry("m1", said), assistantEntry("a1", "ok")], L7);
+    let kept: string | undefined;
+    for (let attempt = 0; attempt < 3 && !kept; attempt++) kept = (await keep({ kind: "correction", quote: "Tag every release from CI … never deploy on Fridays", supersedes: "L7", lesson: true })).lesson?.text;
+    assert.ok(kept?.endsWith("never deploy on Fridays"), `${said}: ${kept}`);
   }
 });
 

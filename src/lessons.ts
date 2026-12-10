@@ -160,7 +160,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   // Round 19: "Then add Uptime Kuma … on host port 3002" superseded a rule. A step of the task holds for the task.
   // One with a limit or an "always" is a rule ("Finally, never commit generated files.").
   const step = parts.find((part) => part.ordinal && /^(?:and\s+)?(?:then|next(?! time)|afterwards|after that|finally)\b/i.test(part.text) && !limiting(part.text) && !/\b(?:always|every|each|from now on)\b/i.test(part.text));
-  if (step) return fail(`"${step.text.slice(0, 160)}" is a step of the user's task, not a standing rule: a rule is what holds beyond this task. Quote where the user states the rule, or record nothing.`);
+  if (step) return fail(`"${step.text.slice(0, 160)}" is a step of the user's task, not a standing rule: a rule is what holds beyond this task. If the user states it as one, quote it with the sentence before that says so; if not, record nothing.`);
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
   const quoted = parts.map((part) => part.text).join(" … ");

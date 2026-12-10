@@ -16,7 +16,9 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
   const units = pieces.flatMap((piece) => partsOf(piece));
   // A unit that withdraws the part by name ("forget the never-deploy-on-Fridays rule") holds its words, not the part.
   const missing = parts.filter((part) => !units.some((unit) => within(unit, part) && !liftNamesRule(unit, part)));
-  return { touched: missing.filter((part) => touches(part, said)), untouched: missing.filter((part) => !touches(part, said)) };
+  // Withdrawn by name in the quote, it is spoken about, so asked: "never-deploy-on-Fridays" is one word to `touches` (SEC-056).
+  const spoken = (part: string) => touches(part, said) || units.some((unit) => within(unit, part) && liftNamesRule(unit, part));
+  return { touched: missing.filter(spoken), untouched: missing.filter((part) => !spoken(part)) };
 }
 // A guard leaves only when the model, asked, leaves it out: word overlap cannot tell "force-push to feature branches is
 // fine" from withdrawing "never force-push to main" (security re-review SEC-010). Other parts the quoted words mostly
