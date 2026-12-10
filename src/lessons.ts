@@ -143,6 +143,7 @@ const NEGATION = /\b(?:never|not|no|nor|neither|none|nothing|nobody|without|cann
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 const within = (outer: string, inner: string) => wordsOf(outer).includes(wordsOf(inner));
 /** Text as stored: case, spacing, the user's ellipses and a closing period aside. */
+const heldBy = (oldRule: string, text: string) => within(oldRule, text) && asWritten(oldRule).includes(asWritten(text));
 const asWritten = (text: string) => text.toLowerCase().replace(/’/g, "'").replace(/\s*(?:…|\.{3})\s*/g, "... ").replace(/\s+/g, " ").trim().replace(/(?<!\.)[.;]$/, "");
 /**
  * The user's pieces of a rule's quote, widened to what governs them (src/widen.ts): each piece becomes its whole
@@ -169,11 +170,11 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     // A slice of the old rule is carried as its whole parts, unless the user's sentence around it adds a "never" or a
     // limit those parts lack: then it is their new words (security re-review SEC-023: "Never push … anymore").
     // Held by the old rule as written, its punctuation included: "Only deploy …" is not "Hotfixes only; deploy …" (SEC-044).
-    const around = oldRule && asWritten(oldRule).includes(asWritten(part.text)) ? partsAround(part.text, oldRule) : [];
+    const around = oldRule && heldBy(oldRule, part.text) ? partsAround(part.text, oldRule) : [];
     const said = sentence && message.slice(sentence.start, sentence.end);
     // A sentence the old rule already holds whole adds nothing: its limits are its other parts' (round 14: the "no" of
     // "with no jargon" made "every page ends with …", the other clause, the user's new words).
-    const own = said && oldRule && asWritten(oldRule).includes(asWritten(said)) ? partsAround(said, oldRule) : around;
+    const own = said && oldRule && heldBy(oldRule, said) ? partsAround(said, oldRule) : around;
     if (around.length && said && !addsLimit(said, own.join(" "))) { around.forEach((text) => add({ text })); continue; }
     const headings = sentence && headingsAbove(message, sentence.start, GOVERNING.limits);
     if (!sentence || !headings) return `the user's sentence around "${part.text.slice(0, 160)}" ${sentence ? "is too far below its list's heading" : "is longer than a Lesson"}: quote words from a shorter one.`;
@@ -223,7 +224,8 @@ function addsLimit(sentence: string, parts: string): boolean {
 function partsAround(slice: string, oldRule: string): string[] {
   const rule = wordsOf(oldRule);
   const place = (text: string, from: number) => { const words = wordsOf(text); const start = rule.indexOf(words, from); return start < 0 ? undefined : { start, end: start + words.length - 1 }; };
-  const piece = place(slice, 0)!;
+  const piece = place(slice, 0);
+  if (!piece) return [];
   let from = 0;
   return partsOf(oldRule).filter((part) => {
     const span = place(part, from);
@@ -240,12 +242,16 @@ function partsAround(slice: string, oldRule: string): string[] {
  * lead whose words before the colon hold a "never" or a restriction.
  */
 /** A one-off: "for this change only", "this time", "just once". It governs nothing beside it (round 15). */
-const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\bthis (?:time|once)\b|\bjust once\b/i;
+const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\bthis (?:time(?! of)|once)\b|\bjust once\b/i;
+/** The sentence without its one-off clauses: "Just not this time, and never on prod." holds "never on prod" (SEC-046). */
+const standing = (sentence: string) => (ONE_OFF.test(sentence) ? sentence.split(/\s*(?:[,;]|\band\b|\bbut\b|\bthough\b)\s*/i).filter((clause) => clause && !ONE_OFF.test(clause)).join(", ") : sentence);
 const GOVERNING: Governing = {
   governs: (sentence) => {
-    if (ONE_OFF.test(sentence)) return false; const lead = opening(sentence); return NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence); },
+    const rest = standing(sentence), lead = opening(rest);
+    return !!rest && (NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(rest));
+  },
   leadsIn: (sentence) => /:\s*$/.test(sentence) || fragment(sentence),
-  follows: (sentence) => !ONE_OFF.test(sentence) && CONDITION.test(unjoined(opening(sentence))), // "Or …", "But only …"; an "Also, …" is a rule of its own
+  follows: (sentence) => { const rest = standing(sentence); return !!rest && CONDITION.test(unjoined(opening(rest))); }, // "Or …", "But only …"; an "Also, …" is a rule of its own
   limits: (lead) => NEGATION.test(lead) || RESTRICTION.test(lead),
 };
 const opening = (sentence: string) => sentence.trim().replace(/^[^\p{L}\p{N}]+/u, "");
@@ -254,8 +260,10 @@ const opening = (sentence: string) => sentence.trim().replace(/^[^\p{L}\p{N}]+/u
  * only, though."), or a conjunction it opens on ("Before a review."), or up to three words ending on "only" ("Staging
  * and preview only."). "lint before you commit" is an instruction of its own, and "Two rules: …, stdlib only" a lead.
  */
-function fragment(sentence: string): boolean {
-  if (/^\W*(?:also|plus|additionally)\b/i.test(sentence) || ONE_OFF.test(sentence)) return false; // a rule or a one-off of its own
+function fragment(whole: string): boolean {
+  const sentence = standing(whole);
+  if (!sentence) return false; // a one-off
+  if (/^\W*(?:also|plus|additionally)\b/i.test(sentence) && !NEGATION.test(sentence) && !RESTRICTION.test(sentence)) return false; // a rule of its own
   const size = distinct(meaningWords(sentence)).length, lead = unjoined(opening(sentence));
   if (size <= 2 && (NEGATION.test(sentence) || /\b(?:only|just|solely|exclusively|excepted|excluded)\b/i.test(sentence) || RESTRICTION.exec(lead)?.index === 0)) return true;
   return size <= 3 && !/:/.test(sentence) && /\b(?:only|excepted|excluded|aside)\W*$/i.test(sentence);
@@ -419,12 +427,16 @@ function droppedParts(parts: readonly string[], pieces: readonly string[], said:
 /** A guard or a limit: what it forbids or bounds leaves only by the two-way question, never on shared words. */
 const limiting = (part: string) => NEGATION.test(part) || RESTRICTION.test(part) || CONDITION.test(unjoined(part));
 /**
- * A part that is no guard, whose words the user's quoted words put under a "no" or a "never" ("no panics anywhere"
- * against "it may panic on a read error", round 15): kept, the rule would say both. A guard is never decided so.
+ * The user's words that put a word of a part that is no guard under a "no" or a "never" ("no panics" against "it may
+ * panic on a read error", round 15), if any. A guard is never asked so.
  */
-function negates(part: string, saidText: string): boolean {
-  if (limiting(part)) return false;
-  return sharedWords(part, meaningWords(saidText)).some((word) => new RegExp(String.raw`\b(?:no|never|not|nor|without|don't|do not|must not)\s+(?:[\w'-]+\s+){0,2}` + word.split("-")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(saidText));
+function negation(part: string, saidText: string): string | undefined {
+  if (limiting(part)) return undefined;
+  for (const word of sharedWords(part, meaningWords(saidText))) {
+    const found = new RegExp(String.raw`\b(?:no|never|not|nor|without|don't|do not|must not)\s+(?:[\w'-]+\s+){0,2}` + word.split("-")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + String.raw`(?:e?s)?\b`, "i").exec(saidText);
+    if (found) return found[0];
+  }
+  return undefined;
 }
 function restates(part: string, said: ReadonlySet<string>): boolean {
   return !limiting(part) && mostlySaid(part, said); // a guard or a limit: the question decides (SEC-010)
@@ -525,7 +537,7 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
   const carriedParts = oldParts.filter((part) => carried.some((piece) => within(piece.text, part)));
   // The user's quoted words restate it, or name what a guard forbids: theirs decide it, and naming it earns no keep
   // (round 11: "no jargon" was kept beside "jargon is fine"). Otherwise a question, answered by sending it again.
-  const decided = carriedParts.filter((part) => withdrawn.includes(part) || restates(part, said) || negates(part, saidText));
+  const decided = carriedParts.filter((part) => withdrawn.includes(part) || restates(part, said));
   // A guard carried back against the user's own withdrawal of it is asked about with their words (round 14: "no jargon"
   // carried beside "Forget the no-jargon rule"); asked once in the other direction is no answer to this one.
   // Only a guard the quoted words mostly restate: one sharing a word with a message that withdraws something else is
@@ -534,10 +546,13 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
   // Left out after that question, it is dropped: put back later beside a part a refusal named, it is no answer (round 15).
   const stuck = carriedParts.filter((part) => !decided.includes(part) && withdrawal.has(part) && named(`drop:${part}`));
   const against = carriedParts.filter((part) => !decided.includes(part) && !stuck.includes(part) && withdrawal.has(part) && mostlySaid(part, said) && !named(`keep:${part}`));
-  const spoken = carriedParts.filter((part) => !decided.includes(part) && !against.includes(part) && !asked(part) && speaks(part, heard));
+  // A part that is no guard, whose words the user's put under a "no" or a "never": asked with those words, kept when
+  // sent again ("Don't release on Fridays" is no withdrawal of "Sign every release", SEC-045).
+  const negated = carriedParts.flatMap((part) => { const words = !decided.includes(part) && !stuck.includes(part) && !against.includes(part) && !named(`keep:${part}`) && negation(part, saidText); return words ? [[part, words] as const] : []; });
+  const spoken = carriedParts.filter((part) => !decided.includes(part) && !against.includes(part) && !negated.some(([other]) => other === part) && !asked(part) && speaks(part, heard));
   const { touched, untouched } = droppedParts(oldParts.filter((part) => !withdrawn.includes(part)), pieces, said);
   const unnamed = touched.filter((part) => !asked(part));
-  if (!decided.length && !spoken.length && !against.length && !stuck.length && !untouched.length && !unnamed.length) return undefined;
+  if (!decided.length && !spoken.length && !against.length && !negated.length && !stuck.length && !untouched.length && !unnamed.length) return undefined;
   const answered = [...touched, ...untouched].filter((part) => withdrawal.has(part) && named(`keep:${part}`)).map((part) => `drop:${part}`);
   const listed = (list: string[]) => list.map((part) => `"${part.slice(0, 160)}"`).join(" and ");
   const words = (list: string[], from: ReadonlySet<string> = said) => [...new Set(list.flatMap((part) => sharedWords(part, from)))].filter((word, _, all) => !all.some((other) => other !== word && other.split("-").includes(word))).slice(0, 6).join(", ");
@@ -548,9 +563,10 @@ function supersedeRefusal(target: string, oldRule: string, oldParts: string[], c
     decided.length && `Your quote carries ${listed(decided)}, which the user's words speak about (${words(decided, heard)}): theirs decide ${g(decided).it}. Leave ${g(decided).it} out and ${g(decided).they} ${g(decided).is} dropped, or quote the user's words that keep ${g(decided).it}.`,
     stuck.length && `Your quote carries ${listed(stuck)} again: asked whether the user's message withdraws ${g(stuck).it}, you left ${g(stuck).it} out, so ${g(stuck).they} ${g(stuck).is} dropped. Leave ${g(stuck).it} out; the user's own words keep what of ${g(stuck).it} still holds.`,
     against.length && `Your quote carries ${listed(against)}, which the user's message may withdraw ("${withdrawal.get(against[0])!.slice(0, 160)}"): if it does, leave ${g(against).it} out, and the user's own words keep what of ${g(against).it} still holds; if it does not, send ${g(against).it} again and ${g(against).they} ${g(against).is} kept.`,
+    ...negated.map(([part, words]) => `Your quote carries "${part.slice(0, 160)}", which the user's words put under "${words}": if that withdraws it, leave it out and it is dropped; if it still holds beside their words, send it again and it is kept.`),
     spoken.length && `Your quote carries ${listed(spoken)}, which the user's words speak about (${words(spoken, heard)}): if the user changed or withdrew ${g(spoken).it}, ${spoken.every((part) => touches(part, said)) ? `leave ${g(spoken).it} out and ${g(spoken).they} ${g(spoken).is} dropped` : `quote their words that say so, and leave ${g(spoken).it} out`}; if ${g(spoken).they} still ${g(spoken).holds} as written, send ${g(spoken).it} again and ${g(spoken).they} ${g(spoken).is} kept.`,
   ].filter(Boolean);
-  return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...unnamed, ...spoken, ...decided, ...against.map((part) => `keep:${part}`), ...answered] }; // an untouched part earns no drop credit (SEC-019)
+  return { ok: false, error: `${target} says "${oldRule.slice(0, 300).replace(/[.!]+$/, "")}". ${sentences.join(" ")}`, code: "lesson-drops", target, named: [...unnamed, ...spoken, ...decided, ...against.map((part) => `keep:${part}`), ...negated.map(([part]) => `keep:${part}`), ...answered] }; // an untouched part earns no drop credit (SEC-019)
 }
 
 function obsoleteBody(params: LessonRequest, context: ToolContext, checks: RuleChecks): Resolved<LessonBody> {

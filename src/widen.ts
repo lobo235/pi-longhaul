@@ -148,8 +148,9 @@ export function headingsAbove(message: string, start: number, limits: (lead: str
   const itemLine = message.slice(itemStart, lineEnd < 0 ? message.length : lineEnd);
   if (!LIST_ITEM.test(itemLine)) return proseHeading(message, itemStart, limits);
   const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
-  // A list of another kind (numbered after bullets, "*" after "-") is a list of its own, as in CommonMark (SEC-042).
-  const kindOf = (line: string) => LIST_ITEM.exec(line)![0].trim().replace(/\d+/g, "#").replace(/[A-Za-z]+/g, "a");
+  // A numbered list after a bulleted one, or the other way round, is a list of its own (SEC-042); another bullet or
+  // delimiter is not, or a "never" heading would be lost to a phone keyboard's "•" (SEC-047).
+  const kindOf = (line: string) => (/^\s*[-*•+–—◦▪]\s/.test(line) ? "bullet" : "numbered");
   const headings: Span[] = [];
   let indent = indentOf(itemLine), kind = kindOf(itemLine), paragraphs = 0;
   for (let at = itemStart; at > 0; ) {

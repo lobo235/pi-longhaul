@@ -1327,12 +1327,12 @@ test("an ellipsis the user typed ends no part, and a sentence is held whole only
 
 // Round 15, linkcheck: "cmd/linkcheck is a dev tool: it may panic on a read error" was kept, asked once and sent again,
 // beside the user's "no panics anywhere in this repo, cmd/ included". A part the user's words negate is theirs.
-test("a permission the user's new words negate is theirs to decide", async () => {
+test("a permission the user's new words negate is asked about with them", async () => {
   const update = "Update to the panic rule: no panics anywhere in this repo, cmd/ included; main should print the error to stderr and exit 1.";
   const old = "cmd/linkcheck is a dev tool: it may panic on a read error";
   const call = stepper([userEntry("m1", update), assistantEntry("a1", "ok")], { L3: { text: old, type: "rule" } });
   const carried = { kind: "correction", quote: `${old} … Update to the panic rule: no panics anywhere in this repo, cmd/ included`, supersedes: "L3", lesson: true };
-  for (const attempt of [1, 2, 3]) assert.match((await call(carried)).text, /Your quote carries "cmd\/linkcheck is a dev tool: it may panic on a read error".*theirs decide it/, `attempt ${attempt}`);
+  assert.match((await call(carried)).text, /Your quote carries "cmd\/linkcheck is a dev tool: it may panic on a read error", which the user's words put under "no panics/);
   // A guard is never decided so: "never run migrations by hand on prod" beside "Run migrations by hand on staging".
   const guard = stepper([userEntry("m1", "Run migrations by hand on staging from now on."), assistantEntry("a1", "ok")], { L4: { text: "Never run migrations by hand on prod", type: "rule" } });
   const both = { kind: "correction", quote: "Run migrations by hand on staging from now on … Never run migrations by hand on prod", supersedes: "L4", lesson: true };
@@ -1346,6 +1346,29 @@ test("a rule cites at most 10 of the user's words", async () => {
   const result = await exec(tool, { kind: "correction", quote: items.join(" … "), lesson: true }, ctx);
   assert.equal(sent(emitted).length, 0);
   assert.match(result.content[0].text, /more than 10 of the user's words/);
+});
+
+// Security re-review of 34a0e5a (SEC-045): a part the new words negate in another sense ("Don't release on Fridays"
+// beside "Sign every release with the hardware key") is put to the question, never forced out; SEC-048: a match
+// inside an old word is no carry, and throws nothing.
+test("a part the new words negate is asked about, and kept when sent again", async () => {
+  for (const [name, old, now] of [
+    ["N1a", "Sign every release with the hardware key", "Don't release on Fridays."],
+    ["N1b", "Rotate the backup keys every Monday", "Never paste backup keys into chat."],
+    ["N1d", "Every service gets a healthcheck", "No healthcheck may hit the database."],
+    ["N1e", "Sign every release with the hardware key", "Never ship without signing the release."],
+    ["R15", "cmd/linkcheck is a dev tool: it may panic on a read error", "Update to the panic rule: no panics anywhere in this repo, cmd/ included."],
+  ] as const) {
+    const call = stepper([userEntry("m1", now), assistantEntry("a1", "ok")], { L7: { text: old, type: "rule" } });
+    const both = { kind: "correction", quote: `${now.replace(/\.$/, "")} … ${old}`, supersedes: "L7", lesson: true };
+    let text: string | undefined;
+    for (let attempt = 0; attempt < 3 && !text; attempt++) text = (await call(both)).lesson?.text;
+    assert.equal(text, `${now.replace(/\.$/, "")} … ${old}`, name);
+  }
+  const asked = stepper([userEntry("m1", "Update to the panic rule: no panics anywhere in this repo, cmd/ included."), assistantEntry("a1", "ok")], { L3: { text: "cmd/linkcheck is a dev tool: it may panic on a read error", type: "rule" } });
+  assert.match((await asked({ kind: "correction", quote: "Update to the panic rule: no panics anywhere in this repo, cmd/ included … cmd/linkcheck is a dev tool: it may panic on a read error", supersedes: "L3", lesson: true })).text, /put under "no panics/);
+  const inside = stepper([userEntry("m1", "Deploy on Fridays at noon."), assistantEntry("a1", "ok")], { L7: { text: "Hotfixes only; redeploy on Fridays at noon", type: "rule" } });
+  assert.match((await inside({ kind: "correction", quote: "Deploy on Fridays at noon", supersedes: "L7", lesson: true })).text, /^not remembered: /);
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
@@ -1495,7 +1518,20 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     // Security re-review of dd287cd (SEC-042): a list of another kind after a never-list is a list of its own.
     ["C3b a numbered list after a never-list", "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours\n\n1. Open a ticket first\n2. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["C3 an item of each list", "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours\n\n1. Open a ticket first\n2. Page the on-call engineer", "run migrations by hand … Page the on-call engineer", /^Never do these on prod: › run migrations by hand … Page the on-call engineer$/],
-    ["C4 another bullet", "Never do these on prod:\n- run migrations by hand\n* page the on-call engineer", "page the on-call engineer", /^page the on-call engineer$/],
+    // SEC-047: only a change between numbered and bulleted ends a list; another bullet or delimiter is the same list.
+    ["C4 another bullet is the same list", "Never do these on prod:\n- run migrations by hand\n* page the on-call engineer", "page the on-call engineer", /^Never do these on prod: › page the on-call engineer$/],
+    ["N4a • after -", "Never do these on prod:\n- run migrations by hand\n• restart nginx during business hours", "restart nginx during business hours", /^Never do these on prod: › restart nginx during business hours$/],
+    ["N4b 2) after 1.", "Never do these on prod:\n1. run migrations by hand\n2) restart nginx during business hours", "restart nginx during business hours", /^Never do these on prod: › restart nginx during business hours$/],
+    ["N4c – after -", "Never do these on prod:\n- run migrations by hand\n– restart nginx during business hours", "restart nginx during business hours", /^Never do these on prod: › restart nginx during business hours$/],
+    ["N4d - after *", "Never do these on prod:\n* run migrations by hand\n- restart nginx during business hours", "restart nginx during business hours", /^Never do these on prod: › restart nginx during business hours$/],
+    // SEC-046: a limit beside an Also or a one-off still governs.
+    ["N2a Also not on prod.", "Restart nginx during business hours. Also not on prod.", "Restart nginx during business hours", /Also not on prod$/],
+    ["N2b Also never on prod.", "Run the migrations by hand. Also never on prod.", "Run the migrations by hand", /Also never on prod$/],
+    ["N2c Plus not on Fridays.", "Deploy whenever CI is green. Plus not on Fridays.", "Deploy whenever CI is green", /Plus not on Fridays$/],
+    ["N2d Additionally, never without a backup.", "Run the migrations by hand. Additionally, never without a backup.", "Run the migrations by hand", /never without a backup$/],
+    ["N3a a one-off beside a never", "Restart nginx whenever you need to. Just not this time, and never on prod.", "Restart nginx whenever you need to", /never on prod$/],
+    ["N3b for this PR beside a never", "Force-push to your feature branches freely. Not for this PR though, and never to main.", "Force-push to your feature branches freely", /never to main$/],
+    ["N3c this time of night", "Deploy whenever CI is green. Never at this time of night, though.", "Deploy whenever CI is green", /this time of night, though$/],
     ["C5 an ordered item right under the bullets", "Never do these on prod:\n- run migrations by hand\n1. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
     ["F2 Please don't.", "Run the migrations by hand on prod? Please don't.", "Run the migrations by hand on prod", /Please don't$/],

@@ -46,9 +46,10 @@ entries and log event types. Rendered state text, prompt wording and section lay
   around it adds a `never` or a limit of its own (a sentence the old rule holds whole adds none). A superseding rule's
   new words come from no message older than the words of the rule it replaces, when this session sent it, so an old
   clause cannot come back as new words beside the change that replaced it. A guard the user's message withdraws by
-  name, carried back anyway, is put to the question with their words, and left out it stays out. A sentence scoped
-  to the task (`for this change only`, `this time`) is never taken into a rule as governing words. A part that is no
-  guard, whose words the user's new words put under a `no` or a `never`, is theirs to decide, never kept beside them.
+  name, carried back anyway, is put to the question with their words, and left out it stays out. A clause scoped
+  to the task (`for this change only`, `this time`) is never taken into a rule as governing words; the rest of its
+  sentence still governs. A part that is no guard, whose words the user's new words put under a `no` or a `never`, is
+  asked about with those words.
   A rule cites at most 10 of the user's words, a list item each, the most the wiki keeps. A clause after `; and` is stored without its
   `and`. A part is never split at a comma, a colon or
   a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
