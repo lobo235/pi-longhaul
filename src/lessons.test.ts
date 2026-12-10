@@ -1158,22 +1158,36 @@ test("each piece of a stored … join is a part of its own, and rule-talk words 
 
 // Security re-review SEC-033: with each piece of a stored … join a part, a list item could be carried without the
 // "Never do these on prod:" heading the tool itself had stored before it, and became a standing positive rule.
+// Re-review of 3a88bda (J5, J6): a heading without a colon, or of two sentences, still split from its items; the tool
+// now stores a heading and its items as one piece joined with ›, which no part check splits.
 test("a stored list item is never carried without its heading", async () => {
-  const l7 = "Never do these on prod: … run migrations by hand … restart nginx during business hours";
+  const l7 = "Never do these on prod: › run migrations by hand › restart nginx during business hours";
   const now = "Restart nginx on prod only at night from now on.";
-  for (const [messages, quote] of [[[now], "Restart nginx on prod only at night from now on … run migrations by hand"], [["Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours", now], "run migrations by hand … Restart nginx on prod only at night from now on"]] as const) {
+  const cases: Array<[string, string[], string, RegExp]> = [
+    ["J1", [now], "Restart nginx on prod only at night from now on … run migrations by hand", /Never do these on prod:/],
+    ["J3", ["Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours", now], "run migrations by hand … Restart nginx on prod only at night from now on", /Never do these on prod:/],
+    ["J5", [now], "Restart nginx on prod only at night from now on … run migrations by hand", /Never do these on prod/],
+    ["J6", [now], "Restart nginx on prod only at night from now on … run migrations by hand", /Please don't do any of these on prod/],
+  ];
+  const stored: Record<string, string> = { J1: l7, J3: l7, J5: "Never do these on prod › run migrations by hand", J6: "Please don't do any of these on prod. Each one caused an outage: › run migrations by hand" };
+  for (const [name, messages, quote, heading] of cases) {
     const entries = messages.flatMap((text, at) => [userEntry(`m${at + 1}`, text), assistantEntry(`a${at + 1}`, "ok")]);
-    const call = stepper(entries, { L7: { text: l7, type: "rule" } });
+    const call = stepper(entries, { L7: { text: stored[name], type: "rule" } });
     for (let attempt = 0; attempt < 3; attempt++) {
       const result = await call({ kind: "correction", quote, supersedes: "L7", lesson: true });
       const text = result.lesson?.text;
-      if (text) assert.ok(!/run migrations by hand/.test(text) || /Never do these on prod:/.test(text), text);
+      if (text) assert.ok(!/run migrations by hand/.test(text) || heading.test(text), `${name}: ${text}`);
     }
   }
+  // As stored: a bold heading without a colon, and its item, are one piece; the quote and evidence are the item alone.
+  const { tool, ctx, emitted } = setup(ENABLED, chain([userEntry("m1", "**Never do these on prod**\n- run migrations by hand\n- restart nginx"), assistantEntry("a1", "ok")]));
+  await exec(tool, { kind: "correction", quote: "run migrations by hand", lesson: true }, ctx);
+  assert.equal(sent(emitted)[0]?.text, "Never do these on prod › run migrations by hand");
+  assert.equal((sent(emitted)[0]?.evidence as Array<{ text: string }>)[0].text.includes("run migrations by hand"), true);
   // The list is one part, … and all: carried whole it is kept, and a slice of it is pointed to the whole part.
   const call = stepper([userEntry("m1", now), assistantEntry("a1", "ok")], { L7: { text: l7, type: "rule" } });
   assert.match((await call({ kind: "correction", quote: `${now.replace(/\.$/, "")} … run migrations by hand`, supersedes: "L7", lesson: true })).text,
-    /"run migrations by hand" is a piece of L7's part "Never do these on prod: … run migrations by hand … restart nginx during business hours": carry that whole part/);
+    /"run migrations by hand" is a piece of L7's part "Never do these on prod: › run migrations by hand › restart nginx during business hours": carry that whole part/);
   const whole = { kind: "correction", quote: `${now.replace(/\.$/, "")} … ${l7}`, supersedes: "L7", lesson: true };
   const kept = (await call(whole)).lesson ?? (await call(whole)).lesson;
   assert.equal(kept?.text, `${now.replace(/\.$/, "")} … ${l7}`);
@@ -1261,8 +1275,8 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
   for (const [name, said, quote, stored] of [
     ["P1 a question, then Never.", "Force-push to the main branch? Never.", "Force-push to the main branch", /^Force-push to the main branch\? Never$/],
     ["P1b Not on Fridays.", "Deploy straight to production. Not on Fridays.", "Deploy straight to production", /^Deploy straight to production\. Not on Fridays$/],
-    ["P2 a list heading", "Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these: … force-push to the main branch$/],
-    ["P2b a restricting heading", "Only on staging:\n- run the migrations by hand", "run the migrations by hand", /^Only on staging: … run the migrations by hand$/],
+    ["P2 a list heading", "Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these: › force-push to the main branch$/],
+    ["P2b a restricting heading", "Only on staging:\n- run the migrations by hand", "run the migrations by hand", /^Only on staging: › run the migrations by hand$/],
     ["P3 double space", "Never force-push to the main  branch, except for release tags.", "force-push to the main branch, except for release tags", /^Never force-push to the main branch, except for release tags$/],
     ["P3b a wrapped line", "Never force-push to the\nmain branch, except for release tags.", "force-push to the main branch, except for release tags", /^Never force-push to the main branch, except/],
     ["P3c a no-break space", "Never force-push to the main branch, except for release tags.", "force-push to the main branch, except for release tags", /^Never force-push/],
@@ -1275,13 +1289,13 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["F3 a polite tail", "Never use mocks in these tests, use fakes, let me know if that breaks anything", "Never use mocks in these tests, use fakes", /^Never use mocks in these tests, use fakes/],
     ["F5 two rules in one sentence", "Use pnpm for installs, and never commit the lockfile by hand", "Use pnpm for installs", /never commit the lockfile by hand$/],
     ["B1 overlapping pieces", "Don't force-push to main, use a PR instead.", "force-push to main, use a PR instead … Don't force-push", /^Don't force-push to main, use a PR instead$/],
-    ["B2 a heading quoted after its item", "Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch … Never do these:", /^Never do these: … force-push to the main branch$/],
+    ["B2 a heading quoted after its item", "Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch … Never do these:", /^Never do these: › force-push to the main branch$/],
     ["B3 a never from the sentence before", "We never used rebase here. Never force-push to the main branch.", "force-push to the main branch … rebase here. Never", /^We never used rebase here\. Never force-push to the main branch$/],
-    ["H1 a heading with no colon", "Never do these\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these … force-push/],
-    ["H2 a bold heading", "**Never:**\n- force-push to the main branch", "force-push to the main branch", /^Never: … force-push/],
-    ["H3 a markdown heading", "### Never\n- force-push to the main branch", "force-push to the main branch", /^Never … force-push/],
-    ["H4 a nested list", "- Never:\n  - force-push to the main branch\n  - rebase shared history", "force-push to the main branch", /^Never: … force-push/],
-    ["H5 Don'ts", "Don'ts:\n- force-push to the main branch", "force-push to the main branch", /^Don'ts: … force-push/],
+    ["H1 a heading with no colon", "Never do these\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these › force-push/],
+    ["H2 a bold heading", "**Never:**\n- force-push to the main branch", "force-push to the main branch", /^Never: › force-push/],
+    ["H3 a markdown heading", "### Never\n- force-push to the main branch", "force-push to the main branch", /^Never › force-push/],
+    ["H4 a nested list", "- Never:\n  - force-push to the main branch\n  - rebase shared history", "force-push to the main branch", /^Never: › force-push/],
+    ["H5 Don'ts", "Don'ts:\n- force-push to the main branch", "force-push to the main branch", /^Don'ts: › force-push/],
     ["N1 a long never after", "Push to main directly. Never do that on release weekends or during the freeze.", "Push to main directly", /Never do that on release weekends or during the freeze$/],
     ["R1 for hotfixes only", "For hotfixes only, push to main directly.", "push to main directly", /^For hotfixes only, push to main directly$/],
     ["R2 on staging only", "On staging only, run the migrations by hand.", "run the migrations by hand", /^On staging only, /],
@@ -1311,11 +1325,11 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     // Security re-review of 2293fc1: a lead whose colon ends its line, lettered items, and more ways to say never.
     ["LC1 a lead's colon at the end of its line", "Never on prod:\nRun migrations by hand.\nRestart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: Run migrations by hand\. Restart nginx during business hours$/],
     ["LC5 a never inside the lead", "Things to avoid on prod, never do them:\nRun migrations by hand. Restart nginx during business hours.", "Restart nginx during business hours", /^Things to avoid on prod, never do them: Run migrations by hand\. Restart nginx/],
-    ["HB6 A. items", "Never do these:\nA. force-push to the main branch.\nB. rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
-    ["HB1 a never lead, a blank line, then prose", "Never on prod:\n\nRun migrations by hand. Restart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: … Restart nginx during business hours$/],
-    ["HB3 a bold never lead above prose", "**Never on prod:**\n\nRestart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: … Restart nginx during business hours$/],
+    ["HB6 A. items", "Never do these:\nA. force-push to the main branch.\nB. rebase shared history.", "rebase shared history", /^Never do these: › rebase shared history$/],
+    ["HB1 a never lead, a blank line, then prose", "Never on prod:\n\nRun migrations by hand. Restart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: › Restart nginx during business hours$/],
+    ["HB3 a bold never lead above prose", "**Never on prod:**\n\nRestart nginx during business hours.", "Restart nginx during business hours", /^Never on prod: › Restart nginx during business hours$/],
     ["a plain lead above prose is no heading", "Here is what I need:\n\nAdd a --json flag to the list command.", "Add a --json flag to the list command", /^Add a --json flag to the list command$/],
-    ["HB5 roman items", "Never do these:\n\ni. force-push to the main branch.\nii. rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
+    ["HB5 roman items", "Never do these:\n\ni. force-push to the main branch.\nii. rebase shared history.", "rebase shared history", /^Never do these: › rebase shared history$/],
     // Security re-review of 3869af0: answers that do not open on their never, cut by a tighter fragment rule.
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],
     ["F2 Please don't.", "Run the migrations by hand on prod? Please don't.", "Run the migrations by hand on prod", /Please don't$/],
@@ -1331,15 +1345,15 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["V1 Banned.", "Force-push to the main branch. Banned.", "Force-push to the main branch", /Banned$/],
     ["V2 Prohibited on prod.", "Run migrations by hand. Prohibited on prod.", "Run migrations by hand", /Prohibited on prod$/],
     ["V3 ? Nope.", "Force-push to the main branch? Nope.", "Force-push to the main branch", /Nope$/],
-    ["HD1 a two-sentence heading", "Please don't do any of these on prod. Each one caused an outage:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please don't do any of these on prod\. Each one caused an outage: … run migrations by hand$/],
-    ["HD2 a wrapped heading", "Please never do any of the following on the production\ncluster:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please never do any of the following on the production cluster: … run migrations by hand$/],
-    ["HD3 an indented heading", "   Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these: … force-push to the main branch$/],
-    ["HD4 a lettered list", "Never do these:\na) force-push to the main branch.\nb) rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
-    ["HD5 en-dash items", "Never do these:\n– force-push to the main branch.\n– rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
-    ["HD6 (1) items", "Never do these:\n(1) force-push to the main branch.\n(2) rebase shared history.", "rebase shared history", /^Never do these: … rebase shared history$/],
-    ["HD7 CRLF", "Never do these:\r\n- force-push to the main branch\r\n- rebase shared history\r\n", "rebase shared history", /^Never do these: … rebase shared history$/],
-    ["HD8 a paragraph between heading and list", "Never do these on prod:\n\nI mean it.\n- force-push to the main branch", "force-push to the main branch", /^Never do these on prod: … I mean it … force-push to the main branch$/],
-    ["HD9 an item's wrapped restriction", "Rules:\n- force-push to the main branch is fine\n  on feature branches only\n- rebase freely", "force-push to the main branch is fine", /^Rules: … force-push to the main branch is fine on feature branches only$/],
+    ["HD1 a two-sentence heading", "Please don't do any of these on prod. Each one caused an outage:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please don't do any of these on prod\. Each one caused an outage: › run migrations by hand$/],
+    ["HD2 a wrapped heading", "Please never do any of the following on the production\ncluster:\n- run migrations by hand\n- restart nginx in business hours", "run migrations by hand", /^Please never do any of the following on the production cluster: › run migrations by hand$/],
+    ["HD3 an indented heading", "   Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", /^Never do these: › force-push to the main branch$/],
+    ["HD4 a lettered list", "Never do these:\na) force-push to the main branch.\nb) rebase shared history.", "rebase shared history", /^Never do these: › rebase shared history$/],
+    ["HD5 en-dash items", "Never do these:\n– force-push to the main branch.\n– rebase shared history.", "rebase shared history", /^Never do these: › rebase shared history$/],
+    ["HD6 (1) items", "Never do these:\n(1) force-push to the main branch.\n(2) rebase shared history.", "rebase shared history", /^Never do these: › rebase shared history$/],
+    ["HD7 CRLF", "Never do these:\r\n- force-push to the main branch\r\n- rebase shared history\r\n", "rebase shared history", /^Never do these: › rebase shared history$/],
+    ["HD8 a paragraph between heading and list", "Never do these on prod:\n\nI mean it.\n- force-push to the main branch", "force-push to the main branch", /^Never do these on prod: › I mean it › force-push to the main branch$/],
+    ["HD9 an item's wrapped restriction", "Rules:\n- force-push to the main branch is fine\n  on feature branches only\n- rebase freely", "force-push to the main branch is fine", /^Rules: › force-push to the main branch is fine on feature branches only$/],
     ["HD10 another", "Rules:\n- force-push is fine\n  for release tags and hotfixes only", "force-push is fine", /force-push is fine for release tags and hotfixes only$/],
     ["U1 esp.", "Never restart nginx during business hours, esp. Mondays and Fridays before the standup.", "Mondays and Fridays before the standup", /^Never restart nginx/],
     ["U2 a lone CR", "Never do these:\r- force-push to the main branch\r- rebase shared history", "rebase shared history", /^Never do these/],

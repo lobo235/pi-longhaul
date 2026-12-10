@@ -268,8 +268,9 @@ without `lesson: true` is answered with how to make it a Lesson, if it binds lat
 Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
 supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
 A part is a sentence of the old rule, a `;`-separated piece of it, one side of `, but` or `, and`, or one piece of
-a stored `…` join, except that a stored list heading (`Never do these on prod: … a … b`) keeps every item after it, so
-an item is never carried without its heading; a piece of a part is refused, named with the whole part to carry; a part that opens with a
+a stored `…` join; a list's heading and the items quoted under it are stored joined with `›` (`Never do these on prod:
+› a › b`) and are one part, so an item is never carried without its heading; a piece of a part is refused, named with
+the whole part to carry; a part that opens with a
 condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
 belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
 when the new rule holds it as whole words, so nothing is dropped unnamed. A part is dropped only on the words the
@@ -314,7 +315,7 @@ of the following on prod: run the migrations by hand. Restart nginx.", the colon
 to two more above that, until one ends in `:`), without its markdown marks, and each parent item of a nested list; an
 indented line under an item is that item's wrap. Above a paragraph of prose, the paragraph before the blank line is
 its heading when it ends in `:` and holds a `never` or a restriction (`**Never on prod:**`). A heading is the rule's
-text, never its evidence. Pieces of one
+text, joined to its items with `›`, never its evidence. Pieces of one
 message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?` (not after `e.g.`, `etc.`,
 `esp.` or a single letter), at a `;` outside quotes, parentheses and backticks paired on its line (a backtick between
 two letters is an apostrophe) (the clause after it is governed by the

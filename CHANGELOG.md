@@ -33,8 +33,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
   "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
   pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
   `longhaul:lesson-text` question, and refuses a new rule that leaves out a part of the old one (a sentence, a
-  `;`-separated piece, a side of `, but` or `, and`, a piece of a stored `…` join, a stored list heading with all its
-  items) without naming it first, and points a piece of a part to the whole part. A part the user's quoted words never mention
+  `;`-separated piece, a side of `, but` or `, and`, a piece of a stored `…` join, a list heading with the items stored under
+  it, joined with `›`) without naming it first, and points a piece of a part to the whole part. A part the user's quoted words never mention
   must be joined back with `…`, in its own words. One they speak about (a carried one: anywhere in their message) is named, left out or carried, and the next
   call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
   it is put to the model before it goes; one the quoted words restate (two shared words and most of its own) is theirs
@@ -52,8 +52,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
   whole sentences, with the short sentences next to them that govern them (`Never.`, `Not on Fridays.`, `Only on
   staging.`, `Release branches excepted.`, one that opens with a `never` or a condition, and the one an `Or …` or a
   `But only …` leans on, `Absolutely not.`, `Hotfixes only, though.`, `Banned.`), the lead of an inline list ("Never do these on prod: a; b. c.", its
-  colon at a line's end or not) and the headings of the list an item is quoted from ("Never do these: … force-push
-  to the main branch"), its wrapped lines included. A `;` inside quotes or parentheses is the quoted text's; one
+  colon at a line's end or not) and the headings of the list an item is quoted from ("Never do these: › force-push
+  to the main branch", one piece), its wrapped lines included. A `;` inside quotes or parentheses is the quoted text's; one
   outside ends a clause, so a quote of a sentence's first rule never brings back a second the user has since changed.
   Nothing to quote again: the tool takes the words itself. Refused: a sentence longer than a Lesson, a governing
   sentence or lead that runs past the 2,000 characters read either side, an item more than 20,000 characters below

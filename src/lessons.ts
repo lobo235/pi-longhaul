@@ -104,23 +104,22 @@ const meaningWords = (text: string) => new Set((text.toLowerCase().match(/[\p{L}
 
 /**
  * The parts of a rule that can be carried on their own: its sentences, its ;-separated parts, and the two sides of
- * ", but" and of ", and" (round 12: two rules in one sentence were one part), and each piece of a … join (round 13). Never a split at a comma, a colon or a dash, which bind a "never", a condition or an example to what it
+ * ", but" and of ", and" (round 12: two rules in one sentence were one part), and each piece of a … join (round 13);
+ * a list heading and its items, joined with ›, are one part. Never a split at a comma, a colon or a dash, which bind a "never", a condition or an example to what it
  * governs (security re-reviews, 2026-12-10). A part that opens with a condition ("only …", "but only …", "except …"),
  * a short restriction ("Hotfixes only."), and one with no words of its own ("No."), belongs to the part before it; a separator inside
  * quotes or backticks is the quoted text's.
  */
 function partsOf(rule: string): string[] {
-  const shielded = rule.replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, (span) => span.replace(/[;.!?,]/g, (char) => SHIELD[char]));
+  // A list heading and its items, stored joined with ›, are one part, their sentences included (SEC-033).
+  const shielded = rule.replace(/"[^"]*"|“[^”]*”|`[^`]*`|(?:^|(?<=\s…\s))[^…]*\s›\s[^…]*/g, (span) => span.replace(/[;.!?,]/g, (char) => SHIELD[char]));
   const pieces = shielded.split(/(\s*;\s*|\s+…\s+|(?<=[.!?])\s+(?=[A-Z"“`])|\s*,\s*(?=(?:but|and)\s))/);
   const merged: string[] = [];
-  let heading = false; // a stored list heading ("Never do these on prod: … a … b") keeps every … item after it (SEC-033)
   for (let at = 0; at < pieces.length; at += 2) {
     const piece = pieces[at].trim().replace(/^(?:but|and)\s+/i, "");
-    heading &&= at > 0 && pieces[at - 1].trim() === "…";
-    const joins = merged.length && (heading || CONDITION.test(piece) || (/\bonly[.!?]*$/i.test(piece) && meaningWords(piece).size <= 2) || meaningWords(piece).size === 0 || meaningWords(merged[merged.length - 1]).size === 0);
+    const joins = merged.length && (CONDITION.test(piece) || (/\bonly[.!?]*$/i.test(piece) && meaningWords(piece).size <= 2) || meaningWords(piece).size === 0 || meaningWords(merged[merged.length - 1]).size === 0);
     if (joins) merged[merged.length - 1] += pieces[at - 1] + pieces[at];
     else merged.push(pieces[at]);
-    heading ||= /:\s*$/.test(pieces[at]) && pieces[at + 1]?.trim() === "…";
   }
   return merged.map((part) => part.replace(/[-]/g, (char) => UNSHIELD[char]).trim().replace(/^(?:but|and)\s+/i, "").replace(/[.!]+$/, "").trim()).filter(Boolean);
 }
@@ -171,11 +170,26 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     const merged: Array<Span & { heading?: boolean }> = [];
     for (const span of spans.get(entry)!.sort((left, right) => left.start - right.start)) {
       const last = merged[merged.length - 1];
-      if (last && span.start <= last.end) merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, span.end), heading: last.heading && span.heading };
+      if (last && span.start <= last.end) merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, span.end), heading: last.heading || span.heading }; // a heading the model quoted too
       else merged.push({ ...span });
     }
     // A sentence's closing period is dropped, as a quote leaves it; a ? or ! is kept, it can be what the words mean.
-    return merged.map((span) => ({ ordinal: entry, text: message.slice(span.start, span.end).replace(/\s+/g, " ").trim().replace(/(?<!\.)[.;]$/, ""), heading: span.heading }));
+    const textOf = (span: Span) => message.slice(span.start, span.end).replace(/\s+/g, " ").trim().replace(/(?<!\.)[.;]$/, "");
+    // A list's headings and the items quoted under them are one piece, joined with ›, so no part check can carry an
+    // item without its heading (SEC-033); its words, the quote and evidence, are the items alone.
+    const pieces: QuotedPart[] = [];
+    let group: { headings: string[]; items: string[] } | undefined;
+    const close = () => {
+      if (group) pieces.push(group.items.length ? { ordinal: entry, text: [...group.headings, ...group.items].join(" › "), words: group.items.join(" … ") } : { ordinal: entry, text: group.headings.join(" … ") });
+      group = undefined;
+    };
+    for (const span of merged) {
+      if (span.heading) { if (group?.items.length) close(); (group ??= { headings: [], items: [] }).headings.push(textOf(span)); }
+      else if (group) group.items.push(textOf(span));
+      else pieces.push({ ordinal: entry, text: textOf(span) });
+    }
+    close();
+    return pieces;
   });
 }
 
@@ -334,8 +348,8 @@ function notAFailure(named: string, context: ToolContext): string | undefined {
  * own. A rule that binds after the user changed part of it is spread over two messages (2026-12-10).
  */
 /** A quoted part: the user's words in this session (`ordinal`), or a clause carried from the rule being superseded. */
-/** A heading is in the rule's text, never its evidence: "Never:" alone is no quote of the user's (round 12). */
-type QuotedPart = { text: string; ordinal?: string; heading?: boolean };
+/** A heading is in the rule's text, never its evidence: `words` are the items under it, the user's quote (round 12). */
+type QuotedPart = { text: string; ordinal?: string; words?: string };
 
 function quotedParts(asked: string, context: ToolContext, carried: readonly string[] = []): QuotedPart[] | undefined {
   const whole = context.index.resolve(asked);
@@ -345,14 +359,11 @@ function quotedParts(asked: string, context: ToolContext, carried: readonly stri
   const parts: QuotedPart[] = [];
   for (let at = 0; at < pieces.length; ) {
     const resolved = context.index.resolve(pieces[at]);
-    if (resolved.ok) { parts.push(resolved.quote); at++; continue; }
-    // A carried part is a whole clause of the rule superseded, never a slice of one (a slice can drop its "never"); a
-    // stored list is one part, its own … included, so the longest run of pieces that is one is taken (SEC-033).
-    let end = pieces.length;
-    while (end > at && !carried.some((clause) => sameClause(clause, pieces.slice(at, end).join(" … ")))) end--;
-    if (end === at) return undefined;
-    parts.push({ text: pieces.slice(at, end).join(" … ") });
-    at = end;
+    // A carried part is a whole clause of the rule superseded, never a slice of one (a slice can drop its "never").
+    const part = resolved.ok ? resolved.quote : carried.some((clause) => sameClause(clause, pieces[at])) ? { text: pieces[at] } : undefined;
+    if (!part) return undefined;
+    parts.push(part);
+    at++;
   }
   // A rule is only ever the user's: carried clauses ride along with at least one of their words from this session.
   return parts.some((part) => part.ordinal) ? parts : undefined;
@@ -440,7 +451,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   const quoted = parts.map((part) => part.text).join(" … ");
   if (quoted.length > LESSON_TEXT_MAX) return fail(`the user's whole sentences around your quote are longer than a Lesson (${LESSON_TEXT_MAX} characters): quote fewer of them.`);
   // The old rule re-quoted from the user's own words was made its whole parts by `widened`: carried, like any.
-  const fresh = parts.filter((part) => part.ordinal && !part.heading);
+  const fresh = parts.filter((part) => part.ordinal);
   if (oldRule && !fresh.length) return fail(`your quote only repeats ${supersedes}: quote the user's words that change it, or there is nothing to supersede.`);
   // A carry is questioned on everything the user's messages say (round 10); a drop is allowed only on the words quoted.
   const messages = [...new Set(fresh.map((part) => userWords(context, part.ordinal!) ?? part.text))];
@@ -451,7 +462,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   const refusal = oldRule && supersedeRefusal(supersedes!, oldRule, oldClauses, parts.filter((part) => !part.ordinal), fresh, heard, withdrawn, parts.map((part) => part.text), checks);
   if (refusal) return refusal;
   // The quote and the evidence are the user's new words alone; carried parts are in `text`, for the listener to compare.
-  return { ok: true, value: { action, type, text: quoted, quote: fresh.map((part) => part.text).join(" … "), evidence: fresh.map((part) => ({ id: part.ordinal!, kind: "user" as const, text: part.text })), supersedes } };
+  return { ok: true, value: { action, type, text: quoted, quote: fresh.map((part) => part.words ?? part.text).join(" … "), evidence: fresh.map((part) => ({ id: part.ordinal!, kind: "user" as const, text: part.words ?? part.text })), supersedes } };
 }
 
 /**
@@ -462,7 +473,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
  * is dropped; carried, it is kept.
  */
 function supersedeRefusal(target: string, oldRule: string, oldParts: string[], carried: QuotedPart[], fresh: QuotedPart[], heard: ReadonlySet<string>, named_: readonly string[], pieces: string[], checks: RuleChecks): Resolved<LessonBody> | undefined {
-  const said = meaningWords(fresh.map((part) => part.text).join(" "));
+  const said = meaningWords(fresh.map((part) => part.words ?? part.text).join(" "));
   // Withdrawn without a question: a part the user's message withdraws by name and their quoted words name too (two
   // shared words). Never a guard or a limit: a message that withdraws something else names one on a shared word, so
   // the two-way question decides it (SEC-031).
