@@ -1435,6 +1435,18 @@ test("a one-off sentence with a limit beside the quote is asked about once", asy
       assert.equal((await call({ kind: "correction", quote: answer, lesson: true })).lesson?.text, stored, `${name}: ${answer}`);
     }
   }
+  // Round 17: "Do not change any file for this." rode in as a "never"; "Keep the table for this page only" was quoted
+  // as a rule. Beside the quote it is asked about like any one-off; quoted, its scope is asked about too.
+  const pin = stepper([userEntry("m1", "Forget the image-pinning rule I gave earlier: Renovate updates the tags now, so :latest is fine where it is simpler. Do not change any file for this."), assistantEntry("a1", "ok")], {});
+  const pinQuote = "Forget the image-pinning rule I gave earlier: Renovate updates the tags now, so :latest is fine where it is simpler";
+  assert.match((await pin({ kind: "correction", quote: pinQuote, lesson: true })).text, /"Do not change any file for this"/);
+  assert.equal((await pin({ kind: "correction", quote: pinQuote, lesson: true })).lesson?.text, pinQuote);
+  const table = stepper([userEntry("m1", "Fix the on-call page. Keep the table for this page only, even though tables read badly on phones. Commit."), assistantEntry("a1", "ok")], {});
+  const tableQuote = "Keep the table for this page only, even though tables read badly on phones";
+  const asked = await table({ kind: "correction", quote: tableQuote, lesson: true });
+  assert.equal(asked.lesson, undefined);
+  assert.match(asked.text, /are scoped to this change/);
+  assert.equal((await table({ kind: "correction", quote: tableQuote, lesson: true })).lesson?.text, tableQuote);
   // No limit of its own: left out without a question (round 15).
   const plain = stepper([userEntry("m1", "Every service gets a healthcheck. Also, for this change only, skip the README."), assistantEntry("a1", "ok")], {});
   assert.equal((await plain({ kind: "correction", quote: "Every service gets a healthcheck", lesson: true })).lesson?.text, "Every service gets a healthcheck");

@@ -154,9 +154,9 @@ const asWritten = (text: string) => text.toLowerCase().replace(/’/g, "'").repl
  * old rule is a carry: it becomes the old rule's whole parts it overlaps, in their words (round 12: widened to the
  * user's sentence it lost its "never", or pulled back the part the user had since withdrawn).
  */
-function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: string | undefined, answered: (sentence: string) => boolean): QuotedPart[] | string | { unsure: string[] } {
+function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: string | undefined, answered: (sentence: string) => boolean): QuotedPart[] | string | { unsure: string[]; scoped: string[] } {
   const spans = new Map<string, Array<Span & { under: Span[] }>>();
-  const unsure = new Set<string>();
+  const unsure = new Set<string>(), scoped = new Set<string>();
   const order: Array<string | QuotedPart> = [];
   const add = (part: QuotedPart) => order.some((entry) => typeof entry !== "string" && entry.text === part.text) || order.push(part);
   for (const asked_ of asked) {
@@ -171,6 +171,9 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     const sentence = sentenceAround(message, found.index, found.index + found[0].length, GOVERNING);
     const beside = sentence?.unsure?.trim().replace(/(?<!\.)[.;]$/, "");
     if (beside && !answered(beside) && !asked.some((other) => other.ordinal === part.ordinal && locate(other.text, beside))) unsure.add(beside);
+    // Quoted itself, a sentence scoped to the task ("Keep the table for this page only") is asked about too (round 17).
+    const whole = sentence && message.slice(sentence.start, sentence.end).trim().replace(/(?<!\.)[.;]$/, "");
+    if (whole && ONE_OFF.test(whole) && !answered(whole)) scoped.add(whole);
     // A slice of the old rule is carried as its whole parts, unless the user's sentence around it adds a "never" or a
     // limit those parts lack: then it is their new words (security re-review SEC-023: "Never push … anymore").
     // Held by the old rule as written, its punctuation included: "Only deploy …" is not "Hotfixes only; deploy …" (SEC-044).
@@ -186,7 +189,7 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     if (!spans.has(part.ordinal)) { spans.set(part.ordinal, []); order.push(part.ordinal); }
     spans.get(part.ordinal)!.push({ start: sentence.start + (item?.[0].length ?? 0), end: sentence.end, under: headings });
   }
-  if (unsure.size) return { unsure: [...unsure] };
+  if (unsure.size || scoped.size) return { unsure: [...unsure], scoped: [...scoped] };
   return order.flatMap((entry) => {
     if (typeof entry !== "string") return [entry];
     const message = userWords(context, entry)!;
@@ -247,7 +250,7 @@ function partsAround(slice: string, oldRule: string): string[] {
  * lead whose words before the colon hold a "never" or a restriction.
  */
 /** A one-off: "for this change only", "this time", "just once" (not "just once a day", a rate). It governs nothing (round 15). */
-const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\bthis (?:time(?! of)|once)\b|\bjust once(?!\s+(?:a|an|per|every)\b)/i;
+const ONE_OFF = /\b(?:for|on|in) this (?:change|task|commit|fix|pr|run|one|time)\b|\b(?:for|on|in) this (?:page|file|service|branch|module|report) only\b|\bfor this(?=[\s.!]*$)|\bthis (?:time(?! of)|once)\b|\bjust once(?!\s+(?:a|an|per|every)\b)/i;
 const ONE_OFF_SCOPE = new RegExp(String.raw`(?:\bonly\s+)?(?:${ONE_OFF.source})(?:\s+only\b)?`, "gi");
 const GOVERNING: Governing = {
   governs: (sentence) => { const lead = opening(sentence); return !ONE_OFF.test(sentence) && (NEGATION.exec(lead)?.index === 0 || CONDITION.test(lead) || fragment(sentence)); },
@@ -523,8 +526,13 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   const parts = widened(asked, context, oldRule, (sentence) => checks.confirmed?.(ONE_OFF_TARGET, [sentence]) ?? false);
   if (typeof parts === "string") return fail(parts);
   if (!Array.isArray(parts)) {
-    const listed = parts.unsure.map((sentence) => `"${sentence.slice(0, 200)}"`).join(" and ");
-    return { ok: false, error: `the user's ${parts.unsure.length > 1 ? "sentences" : "sentence"} ${listed} beside your quote ${parts.unsure.length > 1 ? "limit" : "limits"} it for this change, and may limit it for good: if a limit there stands beyond this change, quote it too; if not, send your quote again as it is and it is left out.`, code: "lesson-drops", target: ONE_OFF_TARGET, named: parts.unsure };
+    const listed = (list: string[]) => list.map((sentence) => `"${sentence.slice(0, 200)}"`).join(" and ");
+    const { unsure, scoped } = parts;
+    const sentences = [
+      unsure.length && `the user's ${unsure.length > 1 ? "sentences" : "sentence"} ${listed(unsure)} beside your quote ${unsure.length > 1 ? "limit" : "limits"} it for this change, and may limit it for good: if a limit there stands beyond this change, quote it too; if not, send your quote again as it is and it is left out.`,
+      scoped.length && `the user's words ${listed(scoped)} are scoped to this change, and a Lesson is read in later sessions: if they stand beyond this change, send your quote again and they are kept; if not, leave them out.`,
+    ].filter(Boolean);
+    return { ok: false, error: sentences.join(" "), code: "lesson-drops", target: ONE_OFF_TARGET, named: [...unsure, ...scoped] };
   }
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);

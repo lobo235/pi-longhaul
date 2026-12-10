@@ -321,10 +321,11 @@ sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobod
 condition it opens on (`Before a review.`), or up to three words ending in `only`, `excepted` or `excluded`
 (`Hotfixes and docs only.`, `Release branches excepted.`); `lint before you commit` is an instruction of its own, and
 so is a sentence opening on `Also` with no `never` or `only` in it. A sentence scoped to the task (`for this change
-only`, `this time`, `just once`, never `just once a day`) governs nothing. When it holds a limit of its own beyond its
+only`, `this time`, `just once`, a closing `for this`, `for this page only`; never `just once a day`) governs nothing. When it holds a limit of its own beyond its
 `only` (`Just not this time, and never on prod.`, `For this PR, no need to run the integration tests.`), the tool
 cannot tell whether that limit is for the change or for good, so it asks once: quoted too, it is kept; sent again
-without it, it is left out. One before it governs it when it
+without it, it is left out. A sentence so scoped that the model quotes itself (`Keep the table for this page only`) is asked
+about once too: a Lesson is read in later sessions, where "this" names nothing. One before it governs it when it
 is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
 (`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
 sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
