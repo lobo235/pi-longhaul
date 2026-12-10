@@ -157,10 +157,17 @@ const TOOL_RUN = /\b(?=((?:sudo|doas|pip3?|pipx|python[\d.]*\s+-m\s+pip|uv|npm|p
 /** The commands a gotcha's text shows: its code spans, and any run of words that starts with a tool's name. */
 const commandsIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]).concat([...text.matchAll(TOOL_RUN)].map((match) => match[1].split(/\.(?:\s|$)/)[0].trim()));
 
+// Narrow on purpose, each a shape seen more than once (2026-12-10); a small local model tried in their place rejected a
+// fifth of the good gotchas (judge-eval RESULTS.md).
+const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|\b(?:tail|head)'s (?:exit )?status\b|\bbackticks?\b[^.;]{0,80}\b(?:double quotes|command[- ]substitut)/i;
+const PROGRESS = /\b(?:is|are) now (?:fully |all )?(?:annotated|green|passing|complete|done|fixed|clean)\b|\b(?:green|passing|clean) again\b|\bdrifted\b|\bneeded manual\b|\bI (?:fixed|kept|forgot|had to)\b/i;
+
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
 function gotchaProblem(text: string, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
   const id = [...text.matchAll(/\b[CEuq]\d+\b/g)].map((match) => match[0]).find((candidate) => evidenceOf(candidate, context, { anyCommand: true, error: true }) || context.index.messages.some((message) => message.ordinal === candidate));
   if (id) return `a Lesson is read in later sessions, where ${id} means nothing: say what it shows instead.`;
+  if (SHELL_SLIP.test(text)) return "a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
+  if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
   const commands = [fix.text, ...commandsIn(text)];
   const install = commands.map(packageInstall).find(Boolean);
   if (install) return `installing a tool or package is setup, done once, not a Lesson (\`${install.slice(0, 200)}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`;

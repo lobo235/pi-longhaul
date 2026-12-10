@@ -617,3 +617,24 @@ test("a rule sent before a later change to some Lesson can be sent again: the ch
   await exec(tool, { kind: "correction", quote: "never add third-party dependencies, stdlib only", lesson: true }, ctx);
   assert.equal(sent(emitted).length, 1);
 });
+
+// Seen in use (2026-12-10), each twice or more across sessions: a pipe that hid an exit code and backticks inside double
+// quotes (the agent's own shell, true in every repository), and progress written into the gotcha ("is now … green").
+test("a gotcha about a slip with the shell itself, or one that reports how the work went, is refused (table)", async () => {
+  const SLIP = "not remembered: a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
+  const PROGRESS = "not remembered: a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
+  const cases: Array<[string, string, string | undefined]> = [
+    ["a pipe into tail", "Piping make test into tail/grep masks its exit code, so a failing run still chains into git commit; check it unpiped.", SLIP],
+    ["tail's status", "make lint looks green through `| tail` because the pipeline exits with tail's status; run it unpiped.", SLIP],
+    ["backticks", "git commit -m with a message containing ``` backticks inside double quotes: bash command-substitutes between them; use single quotes.", SLIP],
+    ["is now green", "Plain `mypy` passes vacuously on untyped functions; inventory/ is now fully annotated and green under `mypy --strict`.", PROGRESS],
+    ["drifted once", "make check does not verify page endings; every page must end with the Reviewed line, which drifted once and needed manual normalization.", PROGRESS],
+    ["a project fact", "make lint fails because the Makefile calls staticcheck bare; `go run` it at the pinned version.", undefined],
+  ];
+  for (const [name, text, expected] of cases) {
+    const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
+    const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    if (expected) assert.equal(result.content[0].text, expected, name);
+    assert.equal(sent(emitted).length, expected ? 0 : 1, name);
+  }
+});
