@@ -48,11 +48,14 @@ function bare(segment: string): string {
 
 /** A path the command writes that resolves outside the repository, /tmp and /dev. Another variable is not resolved. */
 function outside(word: string, cwd: string, home: string): boolean {
-  const expanded = unquote(word).replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home);
+  const expanded = drivePath(unquote(word).replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, drivePath(home)));
   if (expanded.startsWith("$") || expanded.startsWith("&")) return false;
-  const resolved = posix.resolve(cwd, expanded);
-  return ![cwd, "/tmp", "/dev"].some((root) => resolved === root || resolved.startsWith(`${root}/`));
+  const repository = drivePath(cwd), resolved = posix.resolve(repository, expanded);
+  return ![repository, "/tmp", "/dev"].some((root) => resolved === root || resolved.startsWith(`${root}/`));
 }
+
+/** A Windows drive path (`C:\Users\x`) as an absolute POSIX path (`/C:/Users/x`), which posix.resolve otherwise reads as relative. */
+const drivePath = (path: string) => (/^[A-Za-z]:[\\/]/.test(path) ? `/${path.replace(/\\/g, "/")}` : path);
 
 function changesMachine(segment: string, cwd: string, home: string): boolean {
   if ([...segment.matchAll(REDIRECT)].some((match) => outside(match[1], cwd, home))) return true;

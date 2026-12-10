@@ -113,3 +113,12 @@ test("a wrapper, a subshell, a full path or a fetch-and-run does not hide a mach
   for (const command of ["ln -s ../shared/config.yml config.yml", "bash -c 'make test'", "env FOO=1 make test", "nice -n 10 make test", "(cd sub && make)", "make test 2>&1 | tail -5", "make test &> build.log", "go test ./... & wait"]) assert.equal(machineChange(command, CWD, HOME), undefined, command);
   for (const command of ["sudo pip install pytest", "pip3.12 install pytest", "env CI=1 npm install left-pad"]) assert.ok(packageInstall(command), command);
 });
+
+// CI on Windows: there the home directory and the working directory are drive paths, which posix.resolve read as relative.
+test("on Windows a home path is outside the repository, and a repository path is inside (table)", () => {
+  const cwd = "D:\\a\\example", home = "C:\\Users\\someone";
+  assert.equal(outsidePath("make lint only works because ~/.local/bin holds a shim", cwd, home), "~/.local/bin");
+  assert.equal(machineChange("ln -sf /usr/bin/python3 ~/.local/bin/python", cwd, home), "ln -sf /usr/bin/python3 ~/.local/bin/python");
+  assert.equal(machineChange("cp a.txt ./build/b.txt", cwd, home), undefined);
+  assert.equal(machineChange("cp a.txt D:/a/example/build/b.txt", cwd, home), undefined);
+});
