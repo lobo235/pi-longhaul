@@ -1060,3 +1060,56 @@ test("a long rule re-quoted part by part is checked in well under a second", asy
   await call({ kind: "correction", quote: [...pieces, "the tests stay on unittest only"].join(" … ").slice(0, 2000), supersedes: "L7", lesson: true });
   assert.ok(performance.now() - started < 500, `${Math.round(performance.now() - started)} ms`);
 });
+
+// Security re-review SEC-014 (sixth round): the guard sat in the next short sentence, or in a list's heading, and one
+// bullet quoted on its own was recorded as the inverse of what the user said.
+test("a rule quote takes a short never or condition right after it, and a list's heading, with it (table)", async () => {
+  const rules = (said: string) => stepper([userEntry("m1", said), assistantEntry("a1", "ok")], {});
+  for (const [said, quote] of [
+    ["Force-push to the main branch? Never.", "Force-push to the main branch"],
+    ["Deploy straight to production. Not on Fridays.", "Deploy straight to production"],
+    ["Push to main directly. Only for hotfixes.", "Push to main directly"],
+  ] as const) {
+    const result = await rules(said)({ kind: "correction", quote, lesson: true });
+    assert.match(result.text, /^not remembered: ".*" leaves out the user's ".*" right after it: quote both \(".*"\)\.$/, said);
+  }
+  for (const [said, quote, heading] of [
+    ["Never do these:\n- force-push to the main branch\n- rebase shared history", "force-push to the main branch", "Never do these:"],
+    ["Only on staging:\n\n1. run the migrations by hand\n2. reseed the fixtures", "reseed the fixtures", "Only on staging:"],
+  ] as const) {
+    const call = rules(said);
+    const result = await call({ kind: "correction", quote, lesson: true });
+    assert.equal(result.text, `not remembered: "${quote}" leaves out the heading of the user's list, "${heading}": quote it with the item ("${heading} … ${quote}").`);
+    assert.match((await call({ kind: "correction", quote: `${heading} … ${quote}`, lesson: true })).text, /Lesson sent/, said);
+  }
+  for (const [said, quote] of [
+    ["Stop using pytest for the unit tests.", "using pytest for the unit tests"],
+    ["Use pnpm for installs rather than npm.", "Use pnpm for installs"],
+    ["Nobody runs the e2e suite against prod.", "runs the e2e suite against prod"],
+  ] as const) {
+    assert.match((await rules(said)({ kind: "correction", quote, lesson: true })).text, /out of the same sentence/, said);
+  }
+});
+
+// Security re-review SEC-021: a restriction word elsewhere in the sentence refused ordinary rules; a clause that opens
+// with a condition still binds the quote.
+test("a restriction counts in the quote's own clause, or in a clause that opens with it; not elsewhere in the sentence", async () => {
+  const rules = (said: string) => stepper([userEntry("m1", said), assistantEntry("a1", "ok")], {});
+  for (const [said, quote] of [
+    ["Pin the exact version, let me know if that breaks anything.", "Pin the exact version"],
+    ["I only have a minute: keep the changelog current.", "keep the changelog current"],
+  ] as const) assert.match((await rules(said)({ kind: "correction", quote, lesson: true })).text, /Lesson sent/, said);
+  for (const [said, quote] of [
+    ["When you add a dependency, pin the exact version.", "pin the exact version"],
+    ["Pin the exact version, but only for the release branch.", "Pin the exact version"],
+  ] as const) assert.match((await rules(said)({ kind: "correction", quote, lesson: true })).text, /out of the same sentence/, said);
+});
+
+// Security re-review SEC-020: the walk across ; clauses was quadratic, 7 s for a 100k-character message.
+test("the sentence check stays fast on a long message of short ; clauses", async () => {
+  const filler = "ok; ".repeat(50_000);
+  const call = stepper([userEntry("m1", `${filler}pin the exact version; ${filler}`), assistantEntry("a1", "ok")], {});
+  const started = performance.now();
+  await call({ kind: "correction", quote: "pin the exact version", lesson: true });
+  assert.ok(performance.now() - started < 300, `${Math.round(performance.now() - started)} ms`);
+});

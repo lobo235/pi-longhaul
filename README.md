@@ -282,13 +282,18 @@ repeats the old rule, or a piece of it, even from the user's own earlier message
 words of the user's that change the rule, and only those are its `quote` and evidence. A part counts as kept only inside one piece of the quote, never across a `…`, and a part a
 refusal said still holds earns no drop later. A listener that does not answer turns these checks off.
 
-Any rule's quote, new or superseding, may not leave a `never` or a restriction (`only`, `unless`, `except`, `if`,
-`when`, `until`, `after`, `before`) of the user's out of the same sentence: "force-push to the main branch" from
-"Never force-push to the main branch." is refused, with the whole sentence to quote. A sentence ends at `.`, `!`, `?`
-or a line break; a `;` ends it too, unless the clause across it has no words of its own (`; never.`) or opens with a
-condition (`; except for hotfixes`). Out of reach, because the checks read words, not meaning: a model that frames a
-kept part with words of its own choosing ("You don't need to … run the e2e suite"), or quotes a narrative sentence of
-the user's as a rule ("force-push to the main branch, except for release tags, is what Bob did"). The listener's own
+Any rule's quote, new or superseding, may not leave out what the user said around it that changes it, and the
+refusal names the words to quote with it: a `never` (`not`, `stop`, `nobody`, `rather than` …) anywhere in its
+sentence ("force-push to the main branch" from "Never force-push to the main branch."); a restriction (`only`,
+`unless`, `except`, `if`, `when`, `until`, `after`, `before`) in its own clause, or a clause of the sentence that opens
+with one ("When you add a dependency, pin the exact version"); a short `Never.`, `Not on Fridays.` or a condition right
+after it; and the heading of the list it is an item of ("Never do these:"), which is quoted with the item as
+`Never do these: … force-push to the main branch`. A sentence ends at `.`, `!`, `?` or a line break; a `;` ends it
+too, unless the clause across it has no words of its own (`; never.`) or opens with a condition (`; except for
+hotfixes`). The quote's other pieces from the same message count as quoted. This fails safe: a "when" that opens an
+aside still asks for the whole sentence. Out of reach, because the checks read words, not meaning: a model that
+frames a kept part with words of its own choosing ("You don't need to … run the e2e suite"), or quotes a narrative
+sentence of the user's as a rule ("force-push to the main branch, except for release tags, is what Bob did"). The listener's own
 check sees what it stores. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
 retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
 `supersedes` it. A refused lift or

@@ -124,35 +124,81 @@ const CONDITION = /^(?:except|unless|or|nor|if|only|when|whenever|while|until|af
 const SHIELD: Record<string, string> = { ";": "", ".": "", "!": "", "?": "", ",": "" };
 const UNSHIELD = Object.fromEntries(Object.entries(SHIELD).map(([char, stand]) => [stand, char]));
 /** A guard's words: "never", "no", and every "-n't", curly apostrophe included (phones type ’). */
-const NEGATION = /\b(?:never|not|no|nor|without|cannot|avoid|forbidden|do not|must not|\w+n['’]t)\b/i;
+const NEGATION = /\b(?:never|not|no|nor|neither|none|nothing|nobody|without|cannot|avoid|stop|quit|forbidden|rather than|instead of|do not|must not|\w+n['’]t)\b/i;
 /** Text as its words alone, so "main" is never found inside "maintenance" (security re-review SEC-015). */
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/’/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 const within = (outer: string, inner: string) => wordsOf(outer).includes(wordsOf(inner));
 /** Whether `text` is whole parts of a rule, one or several in a row: a slice of one can leave its "never" behind. */
 /**
- * The user's sentence around a quoted part, when it holds a "never" or a restriction the quote leaves out: quoting
- * "force-push to the main branch" from "Never force-push to the main branch" turns their guard into a permission
- * (security re-review SEC-014), and "Push to main" from "… only after a review" broadens it. Sentences end at . ! ? or a line break; a ; or a colon does not end one ("Force-push to main; never.").
+ * What the user said around a quoted part that the quote leaves out and that changes it: a "never" anywhere in its
+ * sentence ("force-push to the main branch" from "Never force-push to the main branch", security re-review SEC-014), a
+ * restriction in its own clause or a clause that opens with one ("Push to main" from "… only after a review"), a short
+ * "Never." or a condition right after it, and the heading of the list it is an item of. Sentences end at . ! ? or a
+ * line break; a ; or a colon does not end one ("Force-push to main; never."). The quote's other pieces from the same
+ * message count as quoted, so a heading quoted with its item ("Never do these: … force-push") goes through.
  */
-function negationLeftOut(part: QuotedPart, context: ToolContext): { word: string; sentence: string } | undefined {
-  const message = part.ordinal ? userWords(context, part.ordinal) : undefined;
-  // Found as the quote check finds it, whatever the spaces and line breaks inside (the check skipped it otherwise).
-  const spaced = new RegExp(part.text.trim().split(/\s+/).map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
-  const found = message ? spaced.exec(message) : null;
-  if (!message || !found) return undefined;
-  const at = found.index;
+function contextLeftOut(quote: readonly QuotedPart[], context: ToolContext): string | undefined {
+  // Each piece found once, and each message's quoted pieces blanked once (150 pieces in a 200k message: 1.3 s otherwise).
+  const messages = new Map<string, { message: string; masked: string }>();
+  const found = quote.map((part) => {
+    const message = part.ordinal ? userWords(context, part.ordinal) : undefined;
+    const hit = message === undefined ? null : locate(part.text, message);
+    if (message === undefined || !hit) return hit;
+    const entry = messages.get(part.ordinal!) ?? { message, masked: message };
+    entry.masked = `${entry.masked.slice(0, hit.index)}${" ".repeat(hit[0].length)}${entry.masked.slice(hit.index + hit[0].length)}`;
+    messages.set(part.ordinal!, entry);
+    return hit;
+  });
+  for (const [at, part] of quote.entries()) {
+    if (!part.ordinal) continue;
+    const hit = found[at], entry = messages.get(part.ordinal);
+    const cut = hit && entry ? leftOutAround(part, hit, entry.message, entry.masked) : `"${part.text.slice(0, 160)}" is not in the user's message ${part.ordinal} as written: quote their words exactly.`;
+    if (cut) return cut;
+  }
+  return undefined;
+}
+
+function leftOutAround(part: QuotedPart, found: RegExpExecArray, message: string, masked: string): string | undefined {
+  const start = found.index, end = start + found[0].length;
+  // No quote is longer than a Lesson, so nothing past this reach is a sentence it could take whole (SEC-020: linear).
+  const before = masked.slice(Math.max(0, start - LESSON_TEXT_MAX), start), after = masked.slice(end, end + LESSON_TEXT_MAX);
+  const span = (from: number, to: number) => `"${message.slice(from, to).replace(/\s+/g, " ").trim().slice(0, 300)}"`;
+  const quoted = `"${part.text.slice(0, 160)}"`;
+
+  const lines = before.split("\n");
+  if (LIST_ITEM.test(`${lines[lines.length - 1]}${part.text}`)) {
+    let at = lines.length - 2;
+    while (at >= 0 && (LIST_ITEM.test(lines[at]) || !lines[at].trim())) at--;
+    const heading = at >= 0 ? lines[at].trim() : "";
+    if (heading.endsWith(":") && (NEGATION.test(heading) || RESTRICTION.test(heading))) return `${quoted} leaves out the heading of the user's list, "${heading.slice(0, 160)}": quote it with the item ("${heading.slice(0, 160)} … ${part.text.slice(0, 160)}").`;
+  }
+
   // A ; ends the reach too, as it ends a part, unless the clause across it has no words of its own or opens with a
   // condition: "Force-push to main; never." and "never push to main; except for hotfixes" stay one rule.
-  const bound = (clause: string) => meaningWords(clause).size === 0 || CONDITION.test(clause.trim());
-  const heads = message.slice(0, at).split(/[.!?](?=\s)|\n/).pop()!.split(";");
+  const bound = (clause: string) => meaningWords(clause).size === 0 || opens(clause);
+  const heads = before.split(SENTENCE_END).pop()!.split(";");
   let head = heads.pop()!;
-  while (heads.length && (CONDITION.test(`${head}${part.text}`.trim()) || bound(heads[heads.length - 1]))) head = `${heads.pop()};${head}`;
-  const [first, ...tails] = message.slice(at + found[0].length).split(/[.!?](?=\s|$)|\n/)[0].split(";");
-  let tail = first;
-  while (tails.length && bound(tails[0])) tail += `;${tails.shift()}`;
-  const word = [NEGATION, RESTRICTION].map((words) => words.exec(head)?.[0] ?? words.exec(tail)?.[0]).find(Boolean);
-  return word ? { word, sentence: `${head}${found[0]}${tail}`.replace(/\s+/g, " ").trim() } : undefined;
+  for (let lead = head.trim() ? head : part.text; heads.length && (opens(lead) || bound(heads[heads.length - 1])); head = `${lead};${head}`) lead = heads.pop()!;
+  const [sentenceRest, next = ""] = after.split(SENTENCE_END);
+  const tails = sentenceRest.split(";");
+  let tail = tails[0];
+  for (let at = 1; at < tails.length && bound(tails[at]); at++) tail += `;${tails[at]}`;
+  const clausesBefore = head.split(/[,:;]/), clausesAfter = tail.split(/[,:;]/);
+  const condition = [...clausesBefore.slice(0, -1), ...clausesAfter.slice(1)].map((clause) => CONDITION.exec(unjoined(clause))?.[0]).find(Boolean);
+  const word = NEGATION.exec(head)?.[0] ?? NEGATION.exec(tail)?.[0] ?? RESTRICTION.exec(`${clausesBefore[clausesBefore.length - 1]} ${clausesAfter[0]}`)?.[0] ?? condition;
+  if (word) return `${quoted} leaves the user's "${word}" out of the same sentence: quote the whole sentence (${span(start - head.length, end + tail.length)}).`;
+  const short = meaningWords(next).size <= 2 && (NEGATION.test(next) || RESTRICTION.test(next));
+  if (next.trim() && (short || opens(next))) return `${quoted} leaves out the user's "${next.trim().slice(0, 160)}" right after it: quote both (${span(start, end + sentenceRest.length + 1 + next.length)}).`;
+  return undefined;
 }
+
+/** Where a quote's words are in a message, however its spaces and line breaks fall, as the quote check finds them. */
+const locate = (text: string, message: string) => new RegExp(text.trim().split(/\s+/).map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).exec(message);
+const unjoined = (clause: string) => clause.trim().replace(/^(?:but|and)\s+/i, "");
+const opens = (clause: string) => CONDITION.test(unjoined(clause));
+const SENTENCE_END = /[.!?](?=\s|$)|\n/;
+const LIST_ITEM = /^\s*(?:[-*•+]|\d+[.)])\s/;
+
 const sameClause = (left: string, right: string) => left.toLowerCase().replace(/[.!]+$/, "").trim() === right.toLowerCase().replace(/[.!]+$/, "").trim();
 
 /** The words the user typed in message `ordinal`: a skill block in it is the skill author's text (security.md T2). */
@@ -323,10 +369,8 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   if (!parts) return fail(`a rule Lesson quotes the user: \`quote\` must be a substring of one user message, 12+ characters (or such quotes from several messages, joined with …${oldRule ? `; a whole clause of ${supersedes} may be joined in its own words` : ""}).`);
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
-  for (const part of parts) {
-    const cut = negationLeftOut(part, context);
-    if (cut) return fail(`"${part.text.slice(0, 160)}" leaves the user's "${cut.word}" out of the same sentence: quote the whole sentence ("${cut.sentence.slice(0, 300)}").`);
-  }
+  const cut = contextLeftOut(parts, context);
+  if (cut) return fail(cut);
   const quoted = parts.map((part) => part.text).join(" … ");
   // Round 9: the old rule re-quoted from the user's own earlier message is carried too, whoever's words it was once,
   // and as whole parts only, like any carried part: a slice can leave its "never" behind (security re-review SEC-014).
