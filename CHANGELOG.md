@@ -8,6 +8,113 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.5.0] - 2026-12-10
+
+### Changed
+
+- **A decision is no longer a Lesson.** `decision` + `lesson: true` made a `procedure` Lesson on any command that
+  worked, and the first Lessons seen in use (2026-12-09) were all decisions: two status reports, and two gotchas
+  that belonged in a dead end. A decision belongs to its task, so it is now remembered for the session only, and the
+  answer says it was not sent. Lessons come from a correction (a rule) or a dead end (a gotcha) alone, and the
+  `longhaul:lesson` event's `type` is `rule` or `gotcha`. The tool's Lesson guidance and the `lesson` field say so;
+  with Lessons off, the model sees exactly what it saw before.
+- **A gotcha whose fix changes the machine is refused.** In a long test session a gotcha's fix symlinked `python`
+  into the developer's own bin directory and passed every evidence check. A fix that uses `sudo`, installs a package
+  or a global tool, changes a global git setting, pipes a script from the network into a shell, or writes outside
+  the repository, `/tmp` and `/dev` is now refused, with the part that did it.
+- **New Lessons and changes to Lessons are capped apart.** `lessons.perSession` (5) now bounds new Lessons, and as
+  many changes (`supersedes`, `obsolete`, a lift) separately: a session that retired two wrong Lessons could no
+  longer record the rule that replaced them. The answer counts each (`1 of 5 new this session`).
+- **Lesson calls the model got wrong now land, or say how to.** An evidence or fix id with an explanation after it (`E1: open testdata/…`) counts as the id, on every
+  `longhaul_remember` call, Lessons on or off; `supersedes` asks for a Lesson without `lesson: true` (it was kept for
+  the session only, silently); a session record's id where a Lesson id belongs (`supersedes: R2`) is named as such;
+  a lift or `obsolete` refused on words that replaced a rule rather than withdrew it points to `supersedes`; and a
+  gotcha that names another Lesson (`L1's copy no longer works`) is refused with `supersedes` offered instead.
+
+- **A rule that supersedes another keeps what still holds.** Every long test run lost part of a rule this way:
+  "the tests stay on unittest only" replaced "the inventory package stays stdlib only, but the tests may use
+  pytest", and stdlib-only was gone. Longhaul now asks the listener for the old rule's words on the new
+  `longhaul:lesson-text` question, and refuses a new rule that leaves out a part of the old one (a sentence, a
+  `;`-separated piece, a side of `, but` or `, and`, a piece of a stored `…` join, a list heading with the items quoted under
+  it, joined with `›`, a sentence after the list never among them, an ellipsis the user typed stored as `...`) without naming it first, and points a piece of a part to the whole part. A part the user's quoted words never mention
+  must be joined back with `…`, in its own words. One they speak about (a carried one: anywhere in their message) is named, left out or carried, and the next
+  call decides: left out it is dropped, carried it is kept, so the old rule re-quoted beside the words that changed
+  it is put to the model before it goes; one the quoted words restate (two shared words and most of its own) is theirs
+  to decide and is never kept, and so is one their message withdraws by name and their quote names (two shared
+  words; never a guard or a limit). Words that only talk about rules (`rule`, `change`, `earlier`) name none. A guard (`never …`) or a limit
+  (`only …`, `unless …`) leaves only by that question, by the user's words withdrawing it, or by a lift, never on
+  shared words, so one the user did not withdraw is not lost to one incidental word. A slice of the old rule quoted
+  from the user's words is carried as the old rule's whole parts, its "never" included, unless the user's sentence
+  around it adds a `never` or a limit of its own (a sentence the old rule holds whole adds none). A superseding rule's
+  new words come from no message older than the words of the rule it replaces, when this session sent it, so an old
+  clause cannot come back as new words beside the change that replaced it. A guard the user's message withdraws by
+  name, carried back anyway, is put to the question with their words, and left out it stays out; one it names by its
+  own limit ("the no-jargon rule") is dropped. A sentence scoped
+  to the task (`for this change only`, `this time`) is never taken into a rule as governing words; one with a limit
+  of its own, or one the model quotes itself, is asked about once. A step of the task (`Then add …`) is never a rule. A part that is no guard, whose words the user's new words put under a `no` or a `never`, is
+  asked about with those words.
+  A rule cites at most 10 of the user's words, a list item each, the most the wiki keeps. A clause after `; and` is stored without its
+  `and`. A part is never split at a comma, a colon or
+  a dash, and keeps its condition (`but only …`, `Hotfixes only.`), its answer (`No.`) and its code spans. A
+  supersede that only repeats the old rule is refused. `quote` and the evidence are the
+  user's new words alone. A listener that does not answer turns the check off.
+- **A rule's quote keeps the user's `never` and its conditions.** A quote that started after the user's "never", or
+  ended before their "only after a review", stored the opposite rule. Every rule's quote is now stored as the user's
+  whole sentences, with the short sentences next to them that govern them (`Never.`, `Not on Fridays.`, `Only on
+  staging.`, `Release branches excepted.`, one that opens with a `never` or a condition, and the one an `Or …` or a
+  `But only …` leans on, `Absolutely not.`, `Hotfixes only, though.`, `Banned.`), the lead of an inline list ("Never do these on prod: a; b. c.", its
+  colon at a line's end or not) and the headings of the list an item is quoted from ("Never do these: › force-push
+  to the main branch", one piece), its wrapped lines included. A `;` inside quotes or parentheses is the quoted text's; one
+  outside ends a clause, so a quote of a sentence's first rule never brings back a second the user has since changed.
+  Nothing to quote again: the tool takes the words itself. Refused: a sentence longer than a Lesson, a governing
+  sentence or lead that runs past the 2,000 characters read either side, an item more than 20,000 characters below
+  its heading, and a text over 2,000 characters. A governing sentence phrased in a way the tool does not list is
+  still out of reach; the README lists the forms.
+- **A rule is retired only by the user.** Test sessions retired rules on a `make validate` run and on a commit; a
+  listener that refuses that did so after Longhaul had answered "Lesson sent", so the old rule
+  stayed active beside its replacement. Told by the listener that `L<n>` is a rule, Longhaul now refuses `obsolete` on
+  a command or an error and points to a lift, and to a correction that `supersedes` it when the user's words replaced the rule rather than withdrew it.
+  A lift retires the whole rule, so one whose user words withdraw only part of it ("forget the pytest allowance"
+  against "stdlib only, but the tests may use pytest") is refused and pointed to a `supersedes` that keeps the rest;
+  "the rule I gave earlier" no longer counts as naming a rule's words.
+- **A gotcha must teach something about the repository.** Refused, each with its reason: installing a tool or a
+  package (`go run pkg@version` and `npx` are fine), this machine's paths outside the repository, session ids
+  (`C11`), slips with the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double
+  quotes, the write tool's missing final newline), progress (`is now green`), a fix that only commits the work, and a
+  tool the text fetches from this machine's packages (`nix shell nixpkgs#pandoc -c make build`, a `PATH=` into its Go
+  bin): 22 of the 65 gotchas later test sessions sent, every one about what the test machine lacked. The machine-change check also reads the gotcha's text now, and sees through wrappers (`env`,
+  `sh -c`, a subshell), full paths and a script fetched and run. Of 36 gotchas agents tried to record in test sessions, these and the machine-change check stop
+  15 of the 16 that were wrong and none of the 20 that were right. A small local model tried as a judge instead
+  (up to 4B parameters on CPU) wrongly rejected good ones or took seconds per gotcha, so none ships.
+- **Rules quote better.** A rule may join the user's words from several messages with `…` (each part is checked,
+  and each goes out as evidence); one that opens on `it` or `that is` is refused; a rule or gotcha this session
+  already sent is refused as a repeat unless a change to a Lesson came after it; and with Lessons on, a correction
+  kept without `lesson: true` is told how to keep it for later sessions. Paths under the session's directory go out
+  relative to it.
+
+### Added
+
+- The `longhaul:lesson-text` question (version 1): `{ v: 1, id }`, answered in place by a listener that sets `text`
+  and `type`.
+
+### Fixed
+
+- Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
+- The README tool-size test read the host's own `longhaul.json`, so it failed on a host with Lessons on.
+- A Lesson's `text` or `quote` over the 2,000-character cap is refused before any check runs; 120,000 characters
+  held a session for 42 seconds.
+- A gotcha's fix run from the repository root (`./gradlew`, `./configure`) kept its `./`; it went out without it, a
+  command a later session could not find. A fix longer than 4,000 characters is refused before it is checked.
+- Go's `./...` inside a joined quote is no longer read as the `…` that joins two quotes.
+- A rule this session sent can be narrowed by a supersede quoting part of it; it was refused as a repeat.
+- A rule that reverses one this session sent ("Run failed deploys by hand" after "Never run …"), or whose words sit
+  inside another's ("run" in "rerun"), is no longer refused as a repeat.
+- A guard is no longer dropped without a question when the user's "forget the … rule" sentence rides in the quote,
+  and one left out where the quote does not speak about it is kept when joined back (it was refused both ways).
+- A list heading in `**` marks is stored once.
+- Good gotchas are no longer refused over ordinary words: "needs sudo here", "has drifted from", "takes ~10 min", or a
+  session id inside a code span (`as u8`).
+
 ## [v1.4.3] - 2026-12-09
 
 ### Changed

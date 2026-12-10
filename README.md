@@ -75,8 +75,8 @@ Longhaul answers each of these:
   with `longhaul_recall`.
 - **Your conversation stays where you sent it.** The summarizer runs on the session's own model unless you
   configure otherwise. No telemetry, ever.
-- **Lessons for later sessions (opt-in).** The agent can mark a rule you gave, a gotcha with its working fix, or
-  the way a recurring task is done as a Lesson, on evidence code checks. Longhaul hands it to an extension of your
+- **Lessons for later sessions (opt-in).** The agent can mark a rule you gave, or a gotcha with its working fix, as
+  a Lesson, on evidence code checks. Longhaul hands it to an extension of your
   choice to keep and show to the next session in that project (*Lessons*).
 
 Where pi's own compaction does better is measured too. Its wide summary names more identifiers read from source
@@ -235,29 +235,145 @@ sessions. Without such a listener, turning Lessons on achieves nothing.
 | call | Lesson | evidence code checks |
 |---|---|---|
 | `correction` + `lesson: true` | a rule | the quote, verified against your message |
-| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked |
-| `decision` + `lesson: true` | a procedure | `evidence`: a `C<n>` that worked, or your `u<n>` |
+| `dead-end` + `lesson: true` | a gotcha | `evidence`: the failure, an `E<n>` or a `C<n>` that exited non-zero; `fix`: the `C<n>` that worked, which must not change the machine outside the repository |
 | `obsolete` + `target: L<n>` | Lesson `L<n>` no longer holds | `evidence`: a `C<n>` or `E<n>` |
-| `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws something |
+| `lift` + `target: L<n>` | you withdrew rule Lesson `L<n>` | the quote, from a message that withdraws each part of it |
 
 Wherever a `C<n>` or `E<n>` is asked for, `last command` (the command that ran last) and `last error` (the error
-the command that failed last hit) work too; they name a record, which is then checked the same way.
-Any of the first three can add `supersedes: L<n>`. Lesson ids come from the listener's store, and Longhaul never sees
+the command that failed last hit) work too; they name a record, which is then checked the same way. An id followed
+by an explanation (`E1: open testdata/…`) counts as the id.
+A decision is never a Lesson: it belongs to its task, and one marked `lesson: true` is remembered for this session
+only, with an answer that says so. Nor is a failure that left no record, such as a run that exits 0 having silently
+done less: a gotcha needs the failure it records, so keep such a Lesson with your listener's own tools.
+A gotcha's fix is taught to every later session, so one that changes the machine (`sudo`, a package or global
+install, a global git setting, a script piped from the network, or a write outside the repository, `/tmp` and `/dev`)
+is refused, and so is such a command written in the gotcha's text. The check reads the command as written and
+knows the common shapes (wrappers such as `env` and `sh -c`, a subshell, a full path, a script fetched and run); a
+write hidden in a script, a variable, an alias or a shape it does not know is not seen. A
+gotcha's text names no other Lesson (`L1's copy no longer works`): the refusal offers `supersedes` instead. A
+gotcha must teach something about the repository, so these are refused too, each with the reason: installing a tool
+or a package (setup, done once; running it without an install, such as `go run pkg@version` or `npx`, is fine), a
+tool fetched from this machine's packages in the text (`nix shell nixpkgs#pandoc -c make build`, `nix-shell -p`, a
+`PATH=` into this machine's directories: what one machine lacks is not the repository's; `nix develop` is fine), a
+path of this machine outside the repository, a session id (`C11`, `u4`, meaningless in a later session), a slip with
+the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double quotes, a file the
+write tool left without a final newline), progress (`is now green`), and a fix that only commits the work when
+the failure was not git's.
+Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
+
+A rule quotes the user: one substring of one message, or such quotes from several messages joined with `…`. A quote
+that opens on `it`, `they` or `that is` is refused, since read alone it names nothing. A rule or gotcha this session
+already sent is refused as a repeat (all its words, with no limit the new one lacks: "Run failed deploys by hand"
+repeats no "Never run failed deploys by hand"), unless a change to a Lesson came after it. With Lessons on, a correction kept
+without `lesson: true` is answered with how to make it a Lesson, if it binds later sessions too.
+Either of the first two can add `supersedes: L<n>`, which asks for a Lesson without `lesson: true`. Before a rule
+supersedes `L<n>`, Longhaul asks the listener for that rule's words (below); if the new rule leaves out part of it, the call is refused with every part it leaves out named.
+A part is a sentence of the old rule, a `;`-separated piece of it, one side of `, but` or `, and`, or one piece of
+a stored `…` join; a list's heading and the items quoted under it, and only those, are stored joined with `›`
+(`Never do these on prod: › a › b`) and are one part (a sentence after the list, or a numbered list after a bulleted one or the other way round, is a piece of its own;
+another bullet character is the same list; an
+ellipsis or a `›` the user typed is stored as `...` or `>`, their quoted words unchanged, and ends no part), so an item is never carried without its heading; a piece of a part is refused, named with
+the whole part to carry; a part that opens with a
+condition (`only after …`, `but only …`, `except …`), a short restriction (`Hotfixes only.`) and a bare answer (`No.`)
+belong to the one before, and a separator inside quotes or backticks is the quoted text's. A part counts as kept only
+when the new rule holds it as whole words, so nothing is dropped unnamed. A part is dropped only on the words the
+quote holds, not the rest of the user's message, and a carried part is questioned on their whole message (a quote of
+the rule they gave can leave out the "forget the pytest allowance" before it): a part the quoted words never mention still holds,
+and the refusal says to join it to the quote with `…`, in its own words, as long as one part of the quote is still the
+user's (only a rule's parts are carried, never a gotcha's). A part they speak about, the user may have changed or
+withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
+Left out, it is dropped; carried, it is kept, unless the quoted words restate it (two shared words and most of its
+own): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. A part, never a
+guard, whose words they put under a `no` or a `never`, before them or after ("no panics anywhere", "Panics are banned"
+against "it may panic on a read error") is asked about with those words, and kept when sent again. Dropped like a restated part is a part
+the user's message withdraws by name ("forget the pytest allowance") when their quoted words share two of its words,
+unless it is a guard or a limit; a guard too, when the message names it by its one limit, the negation joined to what
+it forbids, the name and the limit covering each other word for word, in a clause that says nothing else ("Forget the
+no-jargon rule I gave earlier" for "… with no jargon"; never "the never-deploy-by-hand rule", "the never-deploy rule
+on staging" or "For hotfixes, forget the never-deploy-on-Fridays rule" for "never deploy on Fridays", nor "the
+no-jargon rule" for "no jargon (or emoji)"), and with no scope word (`for`, `only`, `unless`, …) after it in its
+paragraph ("Forget the never-deploy-on-Fridays rule. Hotfixes only."). Any other word may scope the withdrawal, so the
+question decides. Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
+none. A guard (`never …`, `don’t …`) or a limit
+(`only …`, `unless …`, `after a review`) is never decided on shared words: it leaves only by that two-way question, by
+the user's words withdrawing it, or by a lift, so a model that
+answers it wrongly keeps a guard beside words that contradict it ("no jargon" beside "jargon is fine"), the failure
+chosen over dropping a guard the user never withdrew. A guard the user's message withdraws by name and their quoted
+words mostly restate, carried anyway, is put to that question with the user's withdrawing words, even when it was asked
+about before in the other direction; sent again, it is kept, and left out, it stays out for that supersede. A guard counts as spoken about only on two shared words, or its
+one; a hyphenated word counts once however either side spelled it (`force-push`, `force push`). A piece of the quote
+that is a slice of the old rule, even from the user's own earlier message, is a carry: it becomes the old rule's whole
+parts it overlaps, in their words, so "deploy on Fridays without the on-call" from the user's story keeps the old
+rule's "Never". Unless the user's sentence around the slice adds a `never` or a limit those parts lack ("Never push to
+main directly for hotfixes anymore" against "Push to main directly for hotfixes"): then it is their new words; a
+sentence the old rule holds whole, as written, adds none (the "no" of its other clause is that clause's). The new words come from
+no user message older than those of the rule replaced, when this session sent it: what such a message said, the old
+rule holds or a later message changed. The quote must
+hold words of the user's that change the rule, and only those are its `quote` and evidence. A part counts as kept only
+inside one sentence or part of one piece of the quote, never across a `…`, and a part a refusal said still holds
+earns no drop later. A
+listener that does not answer turns these checks off.
+
+Any rule's quote, new or superseding, is stored as the user's whole sentences, so a `never`, an `only` or a list's
+heading in the forms below cannot be left out by quoting around it: each piece becomes its sentence, with the sentences
+next to it that govern it, the lead of an inline list it continues, and the headings of the list it is an item of (a
+piece's dangling `; and` is the model's cut and is dropped first; a piece found twice in its message is refused,
+since where it stands decides what governs it). A
+sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobody`, `rather than` …) or a condition
+(`only`, `unless`, `except`, `if`, `when`, `until`, `after`, `before` …), or is a fragment: a word or two and a
+`never` or an `only` (`Never.`, `Absolutely not.`, `Fridays: never.`, `Hotfixes only, though.`, `Banned.`) or a
+condition it opens on (`Before a review.`), or up to three words ending in `only`, `excepted` or `excluded`
+(`Hotfixes and docs only.`, `Release branches excepted.`); `lint before you commit` is an instruction of its own, and
+so is a sentence opening on `Also` with no `never` or `only` in it. A sentence scoped to the task (`for this change
+only`, `this time`, `just once`, `change any file for this`, `for this page only`; never `just once a day`) governs nothing. When it holds a limit of its own beyond its
+`only` (`Just not this time, and never on prod.`, `For this PR, no need to run the integration tests.`), the tool
+cannot tell whether that limit is for the change or for good, so it asks once: quoted too, it is kept; sent again
+without it, it is left out. A sentence so scoped that the model quotes itself (`Keep the table for this page only`) is asked
+about once too: a Lesson is read in later sessions, where "this" names nothing. A step of the task (`Then add Uptime Kuma …`,
+opening on `then`, `next`, `afterwards` or `finally`, with no limit or `always` in it) is never a rule. One before it governs it when it
+is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
+(`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
+sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
+of the following on prod: run the migrations by hand. Restart nginx.", the colon at the end of its line or not). A list's heading is the paragraph above it (and up
+to two more above that, until one ends in `:`), without its markdown marks, and each parent item of a nested list; an
+indented line under an item is that item's wrap. Above a paragraph of prose, the paragraph before the blank line is
+its heading when it ends in `:` and holds a `never` or a restriction (`**Never on prod:**`). A heading is the rule's
+text, joined to its items with `›`, never its evidence. Pieces of one
+message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?` (not after `e.g.`, `etc.`,
+`esp.` or a single letter), at a `;` outside quotes, parentheses and backticks paired on its line (a backtick between
+two letters is an apostrophe) (the clause after it is governed by the
+same walks: "Never on prod: a; b" and "a; or b" keep their `never`), and at a line break before a list item (`-`, `*`,
+`–`, `1.`, `(1)`, `a)`, `A.`, `ii.` …), a heading or a blank line, or after a line that ends one; inside a paragraph a line
+break is a wrap.
+Refused: a sentence longer than a Lesson, a governing sentence or inline lead that runs more than 2,000 characters past
+the quote, an item more than 20,000 characters below its heading, and a stored text over 2,000 characters. Out of
+reach, because this reads words, not meaning: a governing sentence in a phrasing not listed here, a narrative sentence
+of the user's that carries a rule's words, which is stored as the rule ("force-push to the main branch, except for
+release tags, is what Bob did. Never again"), and a model that frames a kept part with words of its own choosing ("You
+don't need to … run the e2e suite"). The listener's own check sees what it stores. When the listener says `L<n>` is a rule, `obsolete` on a command or an error is refused: only the user
+retires a rule, with a lift quoting the words that withdraw it, or with their new rule as a correction that
+`supersedes` it. A lift retires the whole rule, so when the listener gives its words, each part must be one the user's
+message withdraws; otherwise the lift is refused and points to a correction that `supersedes` it, joining what still
+holds. One statement of the user's that replaces two rules supersedes each, so the listener keeps two
+copies of it until it folds identical rules. A refused lift or
+`obsolete` on the user's words says so when what the user did was replace the rule. Lesson ids come from the listener's store, and Longhaul never sees
 the Lesson an `obsolete`, `supersedes` or lift names: it checks the evidence, and the listener decides whether the
-change applies. A procedure's or gotcha's sentence is the agent's own, so a listener should show Lessons as notes
+change applies. A gotcha's sentence is the agent's own, so a listener should show Lessons as notes
 with their evidence, never as rules ([docs/security.md](docs/security.md), T2). A Lesson whose text
-or evidence carries a credential is refused, and a session writes at most `lessons.perSession` (5) of them. With
-Lessons on, the tool's schema and guidance grow by about 1,450 characters. With them off, the model sees exactly
+or evidence carries a credential is refused. A session writes at most `lessons.perSession` (5) new Lessons, and
+as many changes to existing ones (`supersedes`, `obsolete`, a lift), counted apart so that retiring a wrong Lesson
+never costs the one that replaces it. With Lessons on, the tool's schema and guidance grow by about 1,920 characters. With them off, the model sees exactly
 what a Longhaul without the feature shows. The schema is set when the session starts, so turning Lessons on takes
 effect in the next session.
 
 The event, version 1. Fields that do not apply are absent, and `branch` and `commit` are absent outside a git
 repository with a commit. `text` and `quote` are at most 2,000 characters, and evidence and fix texts are cut to
-4,000. A rule's evidence is the quote; a lift's is everything you typed in the message that withdraws (a skill's text
+4,000. A rule's evidence and `quote` are the user's words; its `text` also holds any clause carried from the rule it
+supersedes, for the listener to check against that rule; a lift's is everything you typed in the message that withdraws (a skill's text
 left out), so the listener can judge it against the rule it holds.
 
 ```json
-{ "v": 1, "action": "record | supersede | obsolete", "type": "rule | gotcha | procedure", "text": "...", "quote": "...",
+{ "v": 1, "action": "record | supersede | obsolete", "type": "rule | gotcha", "text": "...", "quote": "...",
   "evidence": [{ "id": "C1", "kind": "command | error | user", "text": "..." }], "fix": { "id": "C2", "text": "..." },
   "target": "L3", "supersedes": "L2", "cwd": "/path/to/project", "branch": "main", "commit": "<full sha>",
   "transcriptId": "<pi session id>", "at": "<ISO time>" }
@@ -265,6 +381,13 @@ left out), so the listener can judge it against the rule it holds.
 
 Listen with `pi.events.on("longhaul:lesson", handler)`. Longhaul also records each write on the transcript as a
 `compaction-state.lesson` entry, which is what the per-session cap counts.
+
+Before a rule supersedes `L<n>` and before `obsolete` of `L<n>`, Longhaul emits `longhaul:lesson-text` with
+`{ "v": 1, "id": "L3" }` and reads the same object back right after: a listener that knows `L3` sets `text` to its
+words and `type` to `rule` or `gotcha`, synchronously, before its first `await` (pi's event bus calls listeners in
+order, in the same tick). Leave both unset for a Lesson you do not hold or that is no longer active. Longhaul never
+asks for anything else. An answer can make it refuse a call or let the model carry that rule's own parts forward; a
+listener should judge each change against the Lesson it holds.
 
 ## Configuration
 
@@ -342,7 +465,7 @@ With `"strip"` on such an API, the active tool turn is always left whole.
 | `caps` | `hardChars` 13500, … | the rendered state's hard cap and per-section caps; `filesChars` 0 lists only counts, `learnedChars` 0 drops Learned values |
 | `claimPatterns` | `npm test`, `go test`, `pytest`, `cargo test`, `make lint`, … | leading-token patterns that turn a command into a World claim (`last test:`). A list of `{"pattern", "kind"}` with `kind` one of `test`, `build`, `lint`, `custom`. It replaces the defaults rather than adding to them, and one invalid entry discards the whole list in favour of the defaults. |
 | `rememberPerSpan` | 10 | accepted `longhaul_remember` writes per span |
-| `lessons` | `enabled` false, `perSession` 5 | Lessons (*Tools*): on only for `true`; at most `perSession` Lesson writes per session, 1 to 50 |
+| `lessons` | `enabled` false, `perSession` 5 | Lessons (*Tools*): on only for `true`; at most `perSession` new Lessons and as many changes to Lessons per session, 1 to 50 |
 | `nearDuplicateThreshold` | 0.8 | word overlap at or above which a new item counts as a duplicate |
 | `narrativePolicy` | `fixableRetries` 1, `maxChunks` 4, `outputTokens` 3000, `timeoutMs` 30 min | how hard the diff call tries: retries per format slip, chunks for a very large span, the answer's output budget, the per-request timeout |
 | `narrativeMode` | `single` | `turns` asks for one section per turn in a continuing conversation, with checks between turns. Opt-in, for models that struggle with one large diff or skip your corrections in it; more calls, not gated by the release tests. Its tuning block, `narrativeTurns`, is experimental and not part of the versioning contract. |
@@ -468,7 +591,7 @@ Longhaul follows [Semantic Versioning](https://semver.org). The contract is:
 - the tool names `longhaul_remember` and `longhaul_recall` and their parameters;
 - the persisted entries (`compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
   `compaction-state.lesson`, the compaction details), including that an older transcript can still be resumed;
-- the `longhaul:lesson` event (version 1) and its fields;
+- the `longhaul:lesson` event (version 1) and its fields, and the `longhaul:lesson-text` question (version 1);
 - the log's event types.
 
 Removing or renaming any of these, or changing what it means, is a major version. The rendered state's text,
