@@ -8,6 +8,12 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.5.1] - 2026-12-10
+
+### Changed
+
+- Development only: `@types/node` 24.19.2 -> 24.19.4. The published package is unchanged.
+
 ## [v1.5.0] - 2026-12-10
 
 ### Changed
