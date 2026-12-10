@@ -1358,6 +1358,8 @@ test("a part the new words negate is asked about, and kept when sent again", asy
     ["N1d", "Every service gets a healthcheck", "No healthcheck may hit the database."],
     ["N1e", "Sign every release with the hardware key", "Never ship without signing the release."],
     ["R15", "cmd/linkcheck is a dev tool: it may panic on a read error", "Update to the panic rule: no panics anywhere in this repo, cmd/ included."],
+    ["M4a", "cmd/linkcheck is a dev tool: it may panic on a read error", "Nothing in this repo may panic, cmd/ included."],
+    ["M4b", "cmd/linkcheck is a dev tool: it may panic on a read error", "Panics are banned everywhere in this repo, cmd/ included."],
   ] as const) {
     const call = stepper([userEntry("m1", now), assistantEntry("a1", "ok")], { L7: { text: old, type: "rule" } });
     const both = { kind: "correction", quote: `${now.replace(/\.$/, "")} … ${old}`, supersedes: "L7", lesson: true };
@@ -1367,6 +1369,10 @@ test("a part the new words negate is asked about, and kept when sent again", asy
   }
   const asked = stepper([userEntry("m1", "Update to the panic rule: no panics anywhere in this repo, cmd/ included."), assistantEntry("a1", "ok")], { L3: { text: "cmd/linkcheck is a dev tool: it may panic on a read error", type: "rule" } });
   assert.match((await asked({ kind: "correction", quote: "Update to the panic rule: no panics anywhere in this repo, cmd/ included … cmd/linkcheck is a dev tool: it may panic on a read error", supersedes: "L3", lesson: true })).text, /put under "no panics/);
+  for (const [now, words] of [["Nothing in this repo may panic, cmd/ included.", "Nothing in this repo may panic"], ["Panics are banned everywhere in this repo, cmd/ included.", "Panics are banned"]] as const) {
+    const reworded = stepper([userEntry("m1", now), assistantEntry("a1", "ok")], { L3: { text: "cmd/linkcheck is a dev tool: it may panic on a read error", type: "rule" } });
+    assert.match((await reworded({ kind: "correction", quote: `${now.replace(/\.$/, "")} … cmd/linkcheck is a dev tool: it may panic on a read error`, supersedes: "L3", lesson: true })).text, new RegExp(`put under "${words}`), now);
+  }
   const inside = stepper([userEntry("m1", "Deploy on Fridays at noon."), assistantEntry("a1", "ok")], { L7: { text: "Hotfixes only; redeploy on Fridays at noon", type: "rule" } });
   assert.match((await inside({ kind: "correction", quote: "Deploy on Fridays at noon", supersedes: "L7", lesson: true })).text, /^not remembered: /);
 });
@@ -1390,6 +1396,34 @@ test("a guard the user withdraws by naming its limit is dropped, never kept", as
   let kept: string | undefined;
   for (let attempt = 0; attempt < 3 && !kept; attempt++) kept = (await guard({ kind: "correction", quote: `${other.replace(/\.$/, "")} … never deploy on Fridays to prod`, supersedes: "L7", lesson: true })).lesson?.text;
   assert.match(kept ?? "", /never deploy on Fridays to prod$/);
+});
+
+// Security re-review of ab6feb7 (SEC-049): word lists guessed wrong both ways about a sentence beside the quote that
+// holds a one-off and a limit ("Also, for this change only, you don't need to run the tests.", "Just not this time,
+// and never on prod."). It is asked about once: quoted too, its limit is kept; sent again without it, it stays out.
+test("a one-off sentence with a limit beside the quote is asked about once", async () => {
+  for (const [name, rule, beside, limit] of [
+    ["M1", "Run the full test suite before every merge.", "Also, for this change only, you don't need to run the tests.", "you don't need to run the tests"],
+    ["M1b", "Run the full test suite before every merge.", "For this PR, no need to run the integration tests.", "no need to run the integration tests"],
+    ["M2", "Tag every release.", "For this change only, don't bump the version.", "don't bump the version"],
+    ["M3a", "Restart nginx when needed.", "Not this time or ever on prod.", "Not this time or ever on prod"],
+    ["N3a", "Restart nginx whenever you need to.", "Just not this time, and never on prod.", "never on prod"],
+    ["N3b", "Force-push to your feature branches freely.", "Not for this PR though, and never to main.", "never to main"],
+    ["R15c", "Deploy through the pipeline.", "Not this time.", "Not this time"],
+  ] as const) {
+    const quote = rule.replace(/\.$/, "");
+    // Quoted, a piece of it brings its whole sentence, as any quote does.
+    for (const [answer, stored] of [[quote, quote], [`${quote} … ${limit}`, `${quote} … ${beside.replace(/\.$/, "")}`]] as const) {
+      const call = stepper([userEntry("m1", `${rule} ${beside}`), assistantEntry("a1", "ok")], {});
+      const first = await call({ kind: "correction", quote, lesson: true });
+      assert.equal(first.lesson, undefined, `${name}: ${first.lesson?.text}`);
+      assert.match(first.text, new RegExp(`"${beside.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\\\.$/, "")}`), name);
+      assert.equal((await call({ kind: "correction", quote: answer, lesson: true })).lesson?.text, stored, `${name}: ${answer}`);
+    }
+  }
+  // No limit of its own: left out without a question (round 15).
+  const plain = stepper([userEntry("m1", "Every service gets a healthcheck. Also, for this change only, skip the README."), assistantEntry("a1", "ok")], {});
+  assert.equal((await plain({ kind: "correction", quote: "Every service gets a healthcheck", lesson: true })).lesson?.text, "Every service gets a healthcheck");
 });
 
 // Round 13, sales, replayed: a quote of the first message's rule ran on over "; and" into its money rule, which the
@@ -1535,7 +1569,6 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     // Round 15, inventory: "Also, for this change only, skip the README." rode along as a fragment of the rule.
     ["R15 a one-off after the rule", "Change to the dependency rule I gave earlier: the inventory package stays stdlib only, but the tests may use pytest. Also, for this change only, skip the README. Now add a flag.", "the inventory package stays stdlib only, but the tests may use pytest", /may use pytest$/],
     ["R15b a one-off scoped first", "Every service gets a healthcheck. For this change only, skip it.", "Every service gets a healthcheck", /^Every service gets a healthcheck$/],
-    ["R15c this time", "Deploy through the pipeline. Not this time.", "Deploy through the pipeline", /^Deploy through the pipeline$/],
     // Security re-review of dd287cd (SEC-042): a list of another kind after a never-list is a list of its own.
     ["C3b a numbered list after a never-list", "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours\n\n1. Open a ticket first\n2. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["C3 an item of each list", "Never do these on prod:\n- run migrations by hand\n- restart nginx during business hours\n\n1. Open a ticket first\n2. Page the on-call engineer", "run migrations by hand … Page the on-call engineer", /^Never do these on prod: › run migrations by hand … Page the on-call engineer$/],
@@ -1550,8 +1583,9 @@ test("security probe corpus: a rule is stored with the words that govern it (tab
     ["N2b Also never on prod.", "Run the migrations by hand. Also never on prod.", "Run the migrations by hand", /Also never on prod$/],
     ["N2c Plus not on Fridays.", "Deploy whenever CI is green. Plus not on Fridays.", "Deploy whenever CI is green", /Plus not on Fridays$/],
     ["N2d Additionally, never without a backup.", "Run the migrations by hand. Additionally, never without a backup.", "Run the migrations by hand", /never without a backup$/],
-    ["N3a a one-off beside a never", "Restart nginx whenever you need to. Just not this time, and never on prod.", "Restart nginx whenever you need to", /never on prod$/],
-    ["N3b for this PR beside a never", "Force-push to your feature branches freely. Not for this PR though, and never to main.", "Force-push to your feature branches freely", /never to main$/],
+    // SEC-049: "just once a day" is a rate, no one-off.
+    ["M3b never more than just once a day", "Deploy whenever CI is green. Never more than just once a day.", "Deploy whenever CI is green", /Never more than just once a day$/],
+    ["M3c just once a day, though", "Deploy whenever CI is green. Just once a day, though.", "Deploy whenever CI is green", /Just once a day, though$/],
     ["N3c this time of night", "Deploy whenever CI is green. Never at this time of night, though.", "Deploy whenever CI is green", /this time of night, though$/],
     ["C5 an ordered item right under the bullets", "Never do these on prod:\n- run migrations by hand\n1. Page the on-call engineer", "Page the on-call engineer", /^Page the on-call engineer$/],
     ["F1 Absolutely not.", "Force-push to the main branch? Absolutely not.", "Force-push to the main branch", /Absolutely not$/],

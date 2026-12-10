@@ -283,8 +283,8 @@ user's (only a rule's parts are carried, never a gotcha's). A part they speak ab
 withdrawn, and a carried part they speak about may contradict them: the refusal names it, and the next call decides.
 Left out, it is dropped; carried, it is kept, unless the quoted words restate it (two shared words and most of its
 own): that part is theirs to decide, so carrying it is refused every time, and left out it is dropped. A part, never a
-guard, whose words they put under a `no` or a `never` ("no panics anywhere" against "it may panic on a read error") is
-asked about with those words, and kept when sent again. Dropped like a restated part is a part
+guard, whose words they put under a `no` or a `never`, before them or after ("no panics anywhere", "Panics are banned"
+against "it may panic on a read error") is asked about with those words, and kept when sent again. Dropped like a restated part is a part
 the user's message withdraws by name ("forget the pytest allowance") when their quoted words share two of its words,
 unless it is a guard or a limit; a guard too, when the message names it by its one limit, the negation joined to what
 it forbids ("Forget the no-jargon rule" for "… with no jargon", never "the staging-deploy rule" for "never deploy …"). Words that only talk about rules (`rule`, `change`, `update`, `earlier`) count for
@@ -318,9 +318,11 @@ sentence after it governs it when it opens with a `never` (`not`, `stop`, `nobod
 `never` or an `only` (`Never.`, `Absolutely not.`, `Fridays: never.`, `Hotfixes only, though.`, `Banned.`) or a
 condition it opens on (`Before a review.`), or up to three words ending in `only`, `excepted` or `excluded`
 (`Hotfixes and docs only.`, `Release branches excepted.`); `lint before you commit` is an instruction of its own, and
-so is a sentence opening on `Also` with no `never` or `only` in it. A clause scoped to the task (`for this change
-only`, `this time`, `just once`) governs nothing; the rest of its sentence still can (`Just not this time, and never on
-prod.`). One before it governs it when it
+so is a sentence opening on `Also` with no `never` or `only` in it. A sentence scoped to the task (`for this change
+only`, `this time`, `just once`, never `just once a day`) governs nothing. When it holds a limit of its own beyond its
+`only` (`Just not this time, and never on prod.`, `For this PR, no need to run the integration tests.`), the tool
+cannot tell whether that limit is for the change or for good, so it asks once: quoted too, it is kept; sent again
+without it, it is left out. One before it governs it when it
 is such a fragment or ends in `:`, or when the quoted sentence leans on it by opening with `or`, `nor` or a condition
 (`Or restart nginx.`, `But only for hotfixes, …`); an `Also, …` starts a rule of its own. An inline list's lead is a
 sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any

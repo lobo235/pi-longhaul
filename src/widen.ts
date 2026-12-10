@@ -18,6 +18,8 @@ export type Governing = {
   follows: (sentence: string) => boolean;
   /** Whether the words before an inline list's colon limit what follows it ("Never do these on prod"). */
   limits: (lead: string) => boolean;
+  /** A neighbouring sentence that governs nothing, but whose limit may still be meant for the quoted one: reported, not joined. */
+  unsure?: (sentence: string) => boolean;
 };
 
 /** How far the widening reads either side: no sentence it could keep is longer than a Lesson. */
@@ -82,7 +84,7 @@ function breaksIn(text: string): Array<{ end: number; next: number }> {
  * ("Never do any of these on prod: run the migrations by hand. Restart nginx."), never across a list item or a blank
  * line. Undefined when it, or a neighbour it needs, runs past the reach: no Lesson is that long.
  */
-export function sentenceAround(message: string, start: number, end: number, rules: Governing): Span | undefined {
+export function sentenceAround(message: string, start: number, end: number, rules: Governing): (Span & { unsure?: string }) | undefined {
   const from = Math.max(0, start - REACH), to = Math.min(message.length, end + REACH);
   const breaks = breaksIn(message.slice(from, to)).map((item) => ({ end: item.end + from, next: item.next + from }));
   const newlines: number[] = [];
@@ -96,6 +98,7 @@ export function sentenceAround(message: string, start: number, end: number, rule
   const sentenceStart = (index: number) => (index > 0 ? breaks[index - 1].next : from === 0 ? 0 : -1); // of the sentence ending at breaks[index]
   const paragraphEnds = (index: number) => /\n\s*\n/.test(message.slice(breaks[index].end, breaks[index].next + 1)) || item(breaks[index].next);
 
+  let unsure: string | undefined;
   let before = breaks.map((item) => item.next <= start).lastIndexOf(true);
   if (before < 0 && from > 0) return undefined;
   let first = before < 0 ? 0 : breaks[before].next;
@@ -103,7 +106,7 @@ export function sentenceAround(message: string, start: number, end: number, rule
   for (; before >= 0 && !item(first) && !paragraphEnds(before); before--) {
     const leadStart = sentenceStart(before);
     const lead = message.slice(Math.max(leadStart, from), breaks[before].end);
-    if (!rules.follows(firstText()) && !rules.leadsIn(lead)) break;
+    if (!rules.follows(firstText()) && !rules.leadsIn(lead)) { if (rules.unsure?.(lead)) unsure ??= lead; break; }
     if (leadStart < 0) return undefined; // the sentence it needs starts out of reach
     if (item(leadStart)) break;
     first = leadStart;
@@ -122,16 +125,16 @@ export function sentenceAround(message: string, start: number, end: number, rule
   }
 
   let after = breaks.findIndex((item) => item.end >= end);
-  if (after < 0) return to === message.length ? { start: first, end: message.length } : undefined;
+  if (after < 0) return to === message.length ? { start: first, end: message.length, unsure } : undefined;
   let stop = breaks[after].end;
   for (; after < breaks.length && !item(breaks[after].next) && !paragraphEnds(after); after++) {
     const next = breaks[after].next, cut = after + 1 >= breaks.length && to < message.length;
     const nextEnd = after + 1 < breaks.length ? breaks[after + 1].end : to;
-    if (!rules.governs(message.slice(next, nextEnd))) break;
+    if (!rules.governs(message.slice(next, nextEnd))) { if (rules.unsure?.(message.slice(next, nextEnd))) unsure ??= message.slice(next, nextEnd); break; }
     if (cut) return undefined; // the sentence that governs it ends out of reach
     stop = nextEnd;
   }
-  return { start: first, end: stop };
+  return { start: first, end: stop, unsure };
 }
 
 /**
