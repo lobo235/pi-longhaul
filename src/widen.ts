@@ -27,7 +27,7 @@ export const HEADING_REACH = 20_000;
 /** How many paragraphs above a list its heading takes, up to the first that ends in ":". */
 const HEADING_PARAGRAPHS = 3;
 
-const MARKER = String.raw`(?:[-*•+–—◦▪]|\d+[.)]|\(\d+\)|\(?[A-Za-z]\)|[A-Za-z]\.)`;
+const MARKER = String.raw`(?:[-*•+–—◦▪]|\d+[.)]|\(\d+\)|\(?[A-Za-z]\)|[A-Za-z]\.|[ivxIVX]{2,4}\.)`;
 export const LIST_ITEM = new RegExp(String.raw`^\s*${MARKER}\s`);
 // After an abbreviation's period ("e.g.", "U.S.", "esp.") a sentence goes on: a missed end widens, a false one cuts.
 const ABBREVIATION = /^(?:(?:\p{L}\.)*\p{L}|etc|vs|cf|al|approx|ca|esp|incl|excl|viz|resp)$/iu;
@@ -141,14 +141,15 @@ export function sentenceAround(message: string, start: number, end: number, rule
  * The headings above the list item that holds `start`, outermost first: each less-indented item above it, and the
  * paragraph above the list (with up to two more above that, until one ends in ":"), without markdown marks. Text
  * right under an item is that item's wrap, not a heading. Empty when the line is no item; undefined when the heading
- * is beyond the reach.
+ * is beyond the reach. Above a paragraph that is no list, the paragraph before the blank line is its heading when it
+ * ends in ":" and `limits` it ("Never on prod:").
  */
-export function headingsAbove(message: string, start: number): Span[] | undefined {
+export function headingsAbove(message: string, start: number, limits: (lead: string) => boolean = () => false): Span[] | undefined {
   const startOf = (at: number) => message.lastIndexOf("\n", at - 1) + 1;
   const itemStart = startOf(start);
   const lineEnd = message.indexOf("\n", itemStart);
   const itemLine = message.slice(itemStart, lineEnd < 0 ? message.length : lineEnd);
-  if (!LIST_ITEM.test(itemLine)) return [];
+  if (!LIST_ITEM.test(itemLine)) return proseHeading(message, itemStart, limits);
   const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
   const headings: Span[] = [];
   let indent = indentOf(itemLine), paragraphs = 0;
@@ -182,6 +183,19 @@ export function headingsAbove(message: string, start: number): Span[] | undefine
     if (/:\s*[*_]*\s*$/.test(text) || paragraphs >= HEADING_PARAGRAPHS) break;
   }
   return headings.filter((span) => span.end > span.start);
+}
+
+/** The paragraph above the one at `lineStart`'s, past a blank line, when it ends in ":" and `limits` it. */
+function proseHeading(message: string, lineStart: number, limits: (lead: string) => boolean): Span[] {
+  const base = Math.max(0, lineStart - REACH);
+  const gaps = [...message.slice(base, lineStart).matchAll(/\n[ \t]*\r?\n/g)];
+  if (!gaps.length) return [];
+  const gap = gaps[gaps.length - 1], before = gaps[gaps.length - 2];
+  const end = base + gap.index!, start = before ? base + before.index! + before[0].length : base;
+  const text = message.slice(start, end);
+  if (!/:\s*[*_]*\s*$/.test(text) || LIST_ITEM.test(text.slice(text.lastIndexOf("\n") + 1))) return [];
+  const span = marked(start, end, message);
+  return limits(message.slice(span.start, span.end)) ? [span] : [];
 }
 
 /** A heading's span without the markdown marks around it ("### Never", "**Never:**"): still the user's characters. */

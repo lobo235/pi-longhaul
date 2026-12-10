@@ -309,11 +309,13 @@ is such a fragment or ends in `:`, or when the quoted sentence leans on it by op
 sentence or clause above it in the paragraph whose words before a `:` hold a `never` or a restriction ("Never do any
 of the following on prod: run the migrations by hand. Restart nginx.", the colon at the end of its line or not). A list's heading is the paragraph above it (and up
 to two more above that, until one ends in `:`), without its markdown marks, and each parent item of a nested list; an
-indented line under an item is that item's wrap. A heading is the rule's text, never its evidence. Pieces of one
+indented line under an item is that item's wrap. Above a paragraph of prose, the paragraph before the blank line is
+its heading when it ends in `:` and holds a `never` or a restriction (`**Never on prod:**`). A heading is the rule's
+text, never its evidence. Pieces of one
 message are kept in its order, overlapping ones merged. A sentence ends at `.`, `!` or `?` (not after `e.g.`, `etc.`,
 `esp.` or a single letter), at a `;` outside quotes, parentheses and backticks (the clause after it is governed by the
 same walks: "Never on prod: a; b" and "a; or b" keep their `never`), and at a line break before a list item (`-`, `*`,
-`–`, `1.`, `(1)`, `a)`, `A.` …), a heading or a blank line, or after a line that ends one; inside a paragraph a line
+`–`, `1.`, `(1)`, `a)`, `A.`, `ii.` …), a heading or a blank line, or after a line that ends one; inside a paragraph a line
 break is a wrap.
 Refused: a sentence longer than a Lesson, a governing sentence or inline lead that runs more than 2,000 characters past
 the quote, an item more than 20,000 characters below its heading, and a stored text over 2,000 characters. Out of

@@ -154,7 +154,7 @@ function widened(asked: readonly QuotedPart[], context: ToolContext, oldRule: st
     // limit those parts lack: then it is their new words (security re-review SEC-023: "Never push … anymore").
     const around = oldRule && within(oldRule, part.text) ? partsAround(part.text, oldRule) : [];
     if (around.length && sentence && !addsLimit(message.slice(sentence.start, sentence.end), around.join(" "))) { around.forEach((text) => add({ text })); continue; }
-    const headings = sentence && headingsAbove(message, sentence.start);
+    const headings = sentence && headingsAbove(message, sentence.start, GOVERNING.limits);
     if (!sentence || !headings) return `the user's sentence around "${part.text.slice(0, 160)}" ${sentence ? "is too far below its list's heading" : "is longer than a Lesson"}: quote words from a shorter one.`;
     const item = LIST_ITEM.exec(message.slice(sentence.start, sentence.start + 16));
     if (!spans.has(part.ordinal)) { spans.set(part.ordinal, []); order.push(part.ordinal); }
