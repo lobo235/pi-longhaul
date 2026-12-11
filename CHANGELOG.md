@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.3] - 2026-12-11
+
 ### Fixed
 
 - **A correction or dead end over the session's Lesson cap is still kept for the session.** Past `lessons.perSession`
