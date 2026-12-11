@@ -8,6 +8,16 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.3] - 2026-12-11
+
+### Fixed
+
+- **A correction or dead end over the session's Lesson cap is still kept for the session.** Past `lessons.perSession`
+  new Lessons (or changes to Lessons), a call with `lesson: true` was refused whole and told not to retry, so the
+  item was in no state at all: a live session lost the user's rule that way. It is now remembered like an item the
+  Lesson listener will not keep, and the reply says why it was not sent as a Lesson. An `obsolete`, or a lift of a
+  Lesson, over the cap is still refused.
+
 ## [v1.7.2] - 2026-12-11
 
 ### Fixed
