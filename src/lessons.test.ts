@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
 import { registerRememberTool } from "./remember-tool.ts";
+import { sentAsRule } from "./lessons.ts";
 import { assistantEntry, chain, compactionEntry, customEntry, fakeCtx, fakePi, toolResultEntry, userEntry } from "./test-support.ts";
 
 const now = () => new Date("2026-12-08T12:00:00.000Z");
@@ -2095,4 +2096,20 @@ test("a lift of a correction that also went out as a Lesson says the Lesson stil
     else assert.doesNotMatch(lifted, /project Lesson/, lifted);
     assert.equal(sent(emitted).length, asLesson ? 1 : 0);
   }
+});
+
+test("Lesson records read back from the transcript are shape-checked: a malformed one never makes a lift or a Lesson call throw, and a quote with no words matches nothing (security.md T1)", async () => {
+  const lift = { kind: "lift", target: "R1", quote: "forget the lock rule, plain npm is fine for it now" };
+  const branch = session();
+  const { tool, ctx, entries } = setup(ENABLED, branch);
+  assert.match((await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo" }, ctx)).content[0].text, /^remembered R1/);
+  branch.push(...entries.map((entry, index) => customEntry(`x${index}`, entry.customType, entry.data)));
+  for (const [index, data] of [{ action: "record", type: "rule", text: "a", evidence: "u2" }, { action: "record", type: "rule", text: "a", evidence: [null, 7] }, { action: "record", type: "rule", text: 5, evidence: [{ id: "u2", kind: "user", text: 9 }] }, null, "x"].entries()) {
+    branch.push(customEntry(`bad${index}`, "compaction-state.lesson", data));
+  }
+  const lifted = (await exec(tool, lift, ctx)).content[0].text;
+  assert.match(lifted, /^remembered R1 lifted by u3/, lifted);
+  assert.doesNotMatch(lifted, /project Lesson/, lifted);
+  assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
+  assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "anything" }] })], { ordinal: "u1", text: "🙂 !!" }), false);
 });

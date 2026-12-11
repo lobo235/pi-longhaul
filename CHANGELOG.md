@@ -15,6 +15,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
   withdrew the rule in that session only: an evaluation saw the withdrawn rule shown as current in every later
   session. The lift's reply now says so, tells the model to tell the user, and names the way to retire it from a
   later session (lift its `L<n>` from the Memory brief). No Lesson is changed or sent.
+- **A malformed Lesson record in the transcript is skipped, never thrown on.** The Lesson records a session reads
+  back (for the per-session caps, a repeat, the quote's message, and the lift above) are shape-checked first; one
+  another writer or a hand edit malformed made the tool throw, after a lift had already been saved.
 
 ## [v1.7.1] - 2026-12-10
 
