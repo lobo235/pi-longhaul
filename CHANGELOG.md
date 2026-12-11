@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.1] - 2026-12-10
+
 ### Fixed
 
 - **A file path is no credential.** An absolute path with a digit and both cases (`/home/user42/dev/App`) fit the
