@@ -189,7 +189,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     if (redacted) return fail(`${redacted[0].id} (${redacted[1]}) ${CREDENTIAL_REFUSAL}`);
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
-    const off = unrelated(text, evidence, fix);
+    const off = unrelated(text, evidence, fix, cwd);
     if (off) return fail(`${off.text}${citable(context, off.cite, checks.carries)}`);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }

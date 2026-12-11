@@ -107,9 +107,9 @@ const programsOf = (command: string) => command.split(/&&|\|\|?|[;\n]/)
   .map((part) => /^\s*(?:\w+=\S*\s+)*([\w.+-]+)/.exec(part)?.[1]?.toLowerCase())
   .filter((name): name is string => name !== undefined && name !== "cd" && name.length >= 2);
 /** Whether `failure` shares a word with `text`, or is a command whose program the text names (`go run`: two letters). */
-function isAbout(failure: LessonEvidence, text: string): boolean {
+function isAbout(failure: LessonEvidence, text: string, here: ReadonlySet<string>): boolean {
   const words = commandWords(text);
-  if ([...commandWords(failure.text)].some((word) => words.has(word))) return true;
+  if ([...commandWords(failure.text)].some((word) => words.has(word) && !here.has(word))) return true;
   const tokens = new Set(text.toLowerCase().match(/[a-z0-9_.+-]+/g) ?? []);
   return failure.kind === "command" && programsOf(failure.text).some((name) => tokens.has(name));
 }
@@ -121,10 +121,13 @@ function isAbout(failure: LessonEvidence, text: string): boolean {
  * mis-cited or `(no output)`). A fix with no word of the Lesson or its failure is another command (live L3, and 6 of 109
  * eval gotchas: a probe, `ls; cat README*`, a bare commit); the 2 good ones among those 6 pass once the text names it.
  */
-export function unrelated(text: string, failure: LessonEvidence, fix: LessonEvidence): { text: string; cite: "failure" | "fix" } | undefined {
-  if (!isAbout(failure, text)) return { text: `${failure.id} (\`${head(failure.text)}\`) has nothing in common with the Lesson: cite the failure it is about, and name what failed in the text. If no record holds that failure (a pipe can hide one), no Lesson.`, cite: "failure" };
+export function unrelated(text: string, failure: LessonEvidence, fix: LessonEvidence, cwd: string): { text: string; cite: "failure" | "fix" } | undefined {
+  // Words of this machine's home and working directory never count: every command of the session can carry them (live
+  // scrapstar L4, 2026-12-11: a probe in another worktree shared only the home directory with the failure).
+  const here = commandWords(`${homedir()} ${cwd}`);
+  if (!isAbout(failure, text, here)) return { text: `${failure.id} (\`${head(failure.text)}\`) has nothing in common with the Lesson: cite the failure it is about, and name what failed in the text. If no record holds that failure (a pipe can hide one), no Lesson.`, cite: "failure" };
   const about = new Set([...commandWords(text), ...commandWords(failure.text)]);
-  if (![...commandWords(fix.text)].some((word) => about.has(word))) return { text: `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`, cite: "fix" };
+  if (![...commandWords(fix.text)].some((word) => about.has(word) && !here.has(word))) return { text: `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`, cite: "fix" };
   return undefined;
 }
 

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 
 import { registerRememberTool } from "./remember-tool.ts";
 import { sentAsRule } from "./lessons.ts";
@@ -1924,8 +1925,15 @@ test("a gotcha's fix must have something in common with the Lesson or its failur
     toolResultEntry("r2", "a2-t0", "bash", "probe ok", false),
     assistantEntry("a3", "fixing", [{ name: "bash", arguments: { command: "sed -i 's/\\t/    /g' inventory/cli.py" } }]),
     toolResultEntry("r3", "a3-t0", "bash", "", false),
+    // Live scrapstar L4 (2026-12-11): the only words a probe in another worktree shared with the failure were the home
+    // directory's, which every command of the session carries.
+    assistantEntry("a4", "linting the other worktree", [{ name: "bash", arguments: { command: `cd ${homedir()}/wt-inventory && ./lint.sh` } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "Error: tab indentation in inventory/cli.py line 12\n\nCommand exited with code 1", true),
+    assistantEntry("a5", "probing", [{ name: "bash", arguments: { command: `cd ${homedir()}/wt-balance && rg -n max_stacks balance.yaml` } }]),
+    toolResultEntry("r5", "a5-t0", "bash", "12: max_stacks: 3", false),
   ]);
   const cases: Array<[string, Record<string, unknown>, RegExp | "gotcha"]> = [
+    ["a probe that shares only the home directory with the failure", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C4", fix: "C5" }, /^not remembered: C5 .* has nothing in common/],
     ["an unrelated probe as the fix", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C1", fix: "C2" }, /^not remembered: C2 \(`timeout 240 python3 scripts\/attr_probe\.py.*`\) has nothing in common with the Lesson or its failure/],
     ["the right fix, in words that share none of its own", { text: "a lint failure here always means a stray tab; swap tabs for four spaces", evidence: "C1", fix: "C3" }, /^not remembered: C3 .* has nothing in common/],
     ["the right fix, named in the text", { text: "lint.sh only checks tab indentation; swap the tabs in inventory/cli.py for four spaces", evidence: "C1", fix: "C3" }, "gotcha"],
