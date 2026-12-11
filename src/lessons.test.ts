@@ -866,6 +866,9 @@ test("a gotcha whose fix only reads the result (a pr view, git status, a status 
     ["git status", edit, bash("git status --short && git log --oneline -3"), text, READS],
     ["the change, then a read", edit, bash("gh api repos/OWNER/REPO/pulls/2 -X PATCH --input body.json && gh pr view 2 --json body"), text, undefined],
     ["the failure was the read", bash("gh pr view 2 --json projectCards"), bash("gh pr view 2 --json title,body"), "`gh pr view --json projectCards` fails with exit 1 here because GitHub's Projects (classic) is deprecated; ask `gh pr view` for other fields instead.", undefined],
+    // Security review of v1.7.5: a read written into a file restores it, and that is a fix.
+    ["a restore through git show", bash("make lint"), bash("git show HEAD:src/gen.ts > src/gen.ts 2>/dev/null && make lint"), "make lint fails on src/gen.ts after a stray rewrite; restore src/gen.ts from HEAD with git show and lint passes.", undefined],
+    ["a restore through git show alone", bash("make lint"), bash("git show HEAD:src/gen.ts > src/gen.ts"), "make lint fails on src/gen.ts after a stray rewrite; restore src/gen.ts from HEAD with git show and lint passes.", undefined],
     ["a status call", { name: "subagent", arguments: { action: "launch", agent: "worker" } }, { name: "subagent", arguments: { action: "status", id: "run-1" } }, "A subagent launch fails with a 403 on the fast lane model; launch a fresh subagent child with the model named instead of a resume.", READS],
   ];
   for (const [name, fail, fix, lessonText, expected] of cases) {

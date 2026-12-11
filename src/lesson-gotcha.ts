@@ -109,7 +109,8 @@ function readsOnly(item: LessonEvidence, context: ToolContext): boolean {
     }
   }
   const steps = command.replace(/'[^']*'|"[^"]*"/g, "''").split(/&&|\|\||[;\n|]/).map((part) => part.trim()).filter((part) => part && !/^(?:echo|printf|head|tail|true|cd)\b/.test(part));
-  return steps.length > 0 && steps.every((step) => STATUS_READ.test(step));
+  // A read written into a file (`git show HEAD:x > x`) restores it; `2>&1` and `>/dev/null` write nothing.
+  return steps.length > 0 && steps.every((step) => STATUS_READ.test(step) && !/(?:^|[^\d&])>>?\s*(?!&|\/dev\/null\b)\S/.test(step));
 }
 
 /** A fix that is a tool call: the strings in its arguments, and the part of its name that destroys something, if any (SEC-002). */
