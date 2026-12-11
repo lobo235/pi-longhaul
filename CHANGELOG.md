@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.5] - 2026-12-11
+
 ### Fixed
 - A gotcha Lesson that carries this session's runs and commits is refused, with the ids named, so the agent writes
   it without them. Seen twice in use: "Hit on run 3fa9c21b, recovered as run 7d0e44a1" and "Committed 5c8e1f02d,
