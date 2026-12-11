@@ -63,6 +63,9 @@ const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|
 // A tool fetched from this machine's own package set, or a PATH into its directories: what this machine lacks and
 // where it gets it, never the repository's own way (`nix develop`, `go run pkg@version`). Round 12: 22 of 65 gotchas.
 const HOST_FETCH = /\bnix\s+(?:shell|run)\b[^;&|`\n]*?\bnixpkgs#[\w.-]+|\bnix-shell\b[^;&|`\n]*?\s-p\s+[\w.-]+|\bPATH=["']?(?:\$\(|\$\{?(?:HOME|GOPATH)\b|~)[^\s:"']*/;
+// Seen in use (2026-12-09, 2026-12-11): the night's runs and commits written into a gotcha. Two ids, each a
+// hex word with a letter and a digit, never a lone commit or digest a fact may name; 0 of 40 good gotchas had two.
+const TASK_ID = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g;
 const PROGRESS = /\b(?:is|are) now (?:fully |all )?(?:annotated|green|passing|complete|done|fixed|clean)\b|\b(?:green|passing|clean) again\b|\bneeded manual\b|\bI (?:fixed|kept|forgot|had to)\b/i;
 
 // Words a command and a sentence about it can share: a program's name is short (`npm`, `sed`), so three letters count.
@@ -142,6 +145,8 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   const recordsOnly = fix.text.split(/&&|\|\||[;\n]/).map((part) => part.trim()).filter(Boolean).every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
   if (recordsOnly && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
+  const ids = [...new Set(text.match(TASK_ID) ?? [])];
+  if (ids.length >= 2) return `a Lesson is read by later sessions on other work, where this session's runs and commits (${ids.slice(0, 4).join(", ")}) mean nothing: say the gotcha without them, or no Lesson.`;
   const commands = [fix.text, ...commandsIn(text)];
   const install = commands.map(packageInstall).find(Boolean);
   if (install) return `installing a tool or package is setup, done once, not a Lesson (\`${install.slice(0, 200)}\`). If the repository runs it without an install (\`go run pkg@version\`, \`npx\`, a script in it), record that way; otherwise no Lesson.`;

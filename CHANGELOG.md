@@ -8,6 +8,13 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Fixed
+- A gotcha Lesson that carries this session's runs and commits is refused, with the ids named, so the agent writes
+  it without them. Seen twice in use: "Hit on run 3fa9c21b, recovered as run 7d0e44a1" and "Committed 5c8e1f02d,
+  relaunched as a91b7c3e0", ids that mean nothing to a later session on other work. It takes two hex ids, each with a
+  letter and a digit, so a lone commit or digest a fact names still passes; none of the 40 good gotchas in the
+  labelled set has two.
+
 ## [v1.7.4] - 2026-12-11
 
 ### Added

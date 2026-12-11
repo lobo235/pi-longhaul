@@ -620,6 +620,7 @@ test("a rule sent before a later change to some Lesson can be sent again: the ch
 test("a gotcha about a slip with the shell itself, or one that reports how the work went, is refused (table)", async () => {
   const SLIP = "not remembered: a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
   const PROGRESS = "not remembered: a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
+  const TASK_IDS = (ids: string) => `not remembered: a Lesson is read by later sessions on other work, where this session's runs and commits (${ids}) mean nothing: say the gotcha without them, or no Lesson.`;
   const cases: Array<[string, string, string | undefined]> = [
     ["a pipe into tail", "Piping make test into tail/grep masks its exit code, so a failing run still chains into git commit; check it unpiped.", SLIP],
     ["tail's status", "make lint looks green through `| tail` because the pipeline exits with tail's status; run it unpiped.", SLIP],
@@ -633,6 +634,11 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
     ["drifted as a fact", "`make lint` fails when gen/api.go has drifted from api.yaml; `go run` staticcheck at the pinned version.", undefined],
     ["a tilde for about", "`make lint` takes ~10 min with staticcheck; `go run` it at the pinned version.", undefined],
     ["an id in a code span", "`make lint` flags every `as u1` cast; `go run` staticcheck at the pinned version.", undefined],
+    // Seen in use (2026-12-09, 2026-12-11): the run ids and commits of the night's work, in the gotcha.
+    ["run ids", "make lint fails on the generated client; regenerate it first. Hit on run 3fa9c21b, recovered as run 7d0e44a1.", TASK_IDS("3fa9c21b, 7d0e44a1")],
+    ["a commit and a run", "make lint fails on the generated client; regenerate it first. Committed 5c8e1f02d, relaunched as a91b7c3e0.", TASK_IDS("5c8e1f02d, a91b7c3e0")],
+    ["one commit named", "make lint fails on any tree after commit 5c8e1f02d renamed the client; `go run` staticcheck at the pinned version.", undefined],
+    ["digits only", "make lint fails on port 284229928's config; `go run` staticcheck at the pinned version.", undefined],
   ];
   for (const [name, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
