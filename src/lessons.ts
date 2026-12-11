@@ -82,6 +82,19 @@ export function sentFrom(branch: ReadonlyArray<{ type: string; customType?: stri
   return numbers.length ? Math.max(...numbers) : undefined;
 }
 
+/**
+ * Whether a rule Lesson this session sent came from the user message `quote` is in: a lift of that correction then
+ * withdraws it in this session only. The keeper numbers a Lesson after it is sent, so this session cannot name its L<n>
+ * (eval, 2026-12-10: a lift of R1 left its Lesson injected as current in every later session).
+ */
+export function sentAsRule(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, quote: { ordinal: string; text: string }): boolean {
+  const mine = words(quote.text);
+  return branch.some((entry) => {
+    const data = entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? (entry.data as Partial<LessonBody>) : undefined;
+    return data?.action === "record" && data.type === "rule" && (data.evidence ?? []).some((item) => item.kind === "user" && (item.id === quote.ordinal || words(item.text ?? "").includes(mine)));
+  });
+}
+
 /** The text of a Lesson this session already sent that holds every word of `body`'s, or undefined. */
 export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, body: LessonBody): string | undefined {
   if (body.action === "obsolete" || !body.text) return undefined;

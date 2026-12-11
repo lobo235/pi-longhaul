@@ -2081,3 +2081,18 @@ test("a gotcha's failure must be about the Lesson: an unrelated earlier failure 
   assert.match((await exec(tool, { kind: "dead-end", text, evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
   assert.equal(sent(emitted).length, 1);
 });
+
+test("a lift of a correction that also went out as a Lesson says the Lesson still stands for later sessions, and changes no Lesson (eval, 2026-12-10)", async () => {
+  const lift = { kind: "lift", target: "R1", quote: "forget the lock rule, plain npm is fine for it now" };
+  for (const asLesson of [true, false]) {
+    const branch = session();
+    const { tool, ctx, emitted, entries } = setup(ENABLED, branch);
+    assert.match((await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo", lesson: asLesson }, ctx)).content[0].text, /^remembered R1/);
+    branch.push(...entries.map((entry, index) => customEntry(`x${index}`, entry.customType, entry.data)));
+    const lifted = (await exec(tool, lift, ctx)).content[0].text;
+    assert.doesNotMatch(lifted, /^not remembered/, lifted);
+    if (asLesson) assert.match(lifted, /R1 also went out as a project Lesson this session: this lift withdraws it here only, and later sessions are still shown it\. Tell the user; in a later session lift it by its L<n> from the Memory brief\./, lifted);
+    else assert.doesNotMatch(lifted, /project Lesson/, lifted);
+    assert.equal(sent(emitted).length, asLesson ? 1 : 0);
+  }
+});

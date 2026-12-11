@@ -8,6 +8,14 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Fixed
+
+- **A lift of a correction that also went out as a Lesson says the Lesson still stands.** The keeper numbers a
+  Lesson after it is sent, so the session that made it cannot name its `L<n>`, and a lift of the correction (`R1`)
+  withdrew the rule in that session only: an evaluation saw the withdrawn rule shown as current in every later
+  session. The lift's reply now says so, tells the model to tell the user, and names the way to retire it from a
+  later session (lift its `L<n>` from the Memory brief). No Lesson is changed or sent.
+
 ## [v1.7.1] - 2026-12-10
 
 ### Fixed
