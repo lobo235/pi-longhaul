@@ -193,6 +193,7 @@ function overCap(branch: SessionEntry[], params: LessonRequest, config: StateCon
   return write === "new" ? `this session has written its ${cap} new Lessons` : `this session has changed ${cap} Lessons`;
 }
 
+// The caller has checked overCap: this writes the Lesson whatever the count.
 async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: RememberParams & LessonRequest, ctx: ExtensionContext, config: StateConfig, signal: AbortSignal | undefined, unconfirmed: boolean, credentialCache: CredentialCache): Promise<ToolAnswer> {
   const branch = ctx.sessionManager.getBranch();
   const write = lessonWriteOf(params);
