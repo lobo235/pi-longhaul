@@ -31,6 +31,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - A status read through a proxy (`infra_tools nomad_job_status {…}`, or a proxy's `tool` argument) counts as a read.
   The runs a refusal offers as the fix leave out any it would refuse, a status read or a commit alone, so the model is
   not handed an id that fails the next check (live: a refusal offered a job status read and a `git add`).
+- A refusal that explains a piped run's exit 0 now also says that a run whose output only showed an unwanted result
+  failed nothing, so no gotcha can carry it. Live: an image model's measured renders were too narrow, and the hint alone
+  said to re-run the command without its pipe, which would exit 0 again.
 
 ## [v1.7.4] - 2026-12-11
 

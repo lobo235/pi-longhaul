@@ -498,7 +498,7 @@ test("a gotcha citing a command that exited 0 or an id the session never issued 
     toolResultEntry("r2", "a2-t0", "bash", "ok", false),
   ]);
   const cases: Array<[string, string, string]> = [
-    ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run."],
+    ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run; if nothing failed (its output only showed a result you did not want), no gotcha can carry it."],
     ["an id never issued", "E3", "not remembered: E3 is not in this session's record (`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite); a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
   ];
   for (const [name, evidence, expected] of cases) {

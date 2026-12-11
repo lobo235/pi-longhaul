@@ -245,7 +245,9 @@ export function notAFix(named: string, context: ToolContext): string {
 
 /** Why `named` is not a failure a gotcha can cite, when the record can say: chiefly a pipe that exited 0 (2026-12-10). */
 /** The end of the pipe refusal, which a caller tells apart by it: the cited command's own text may say "pipe". */
-export const PIPE_HIDES = "a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.";
+// The last clause (live, 2026-12-11): a run whose output only showed an unwanted result, such as a render measured too
+// narrow, failed nothing; re-running it without the pipe exits 0 again.
+export const PIPE_HIDES = "a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run; if nothing failed (its output only showed a result you did not want), no gotcha can carry it.";
 
 export function notAFailure(named: string, context: ToolContext, carries: (text: string) => boolean = containsSecret): string | undefined {
   const id = namedId(named, context.ledger);
