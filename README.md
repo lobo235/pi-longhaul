@@ -260,7 +260,8 @@ the shell or the agent's own tools (a pipe that hid an exit code, backticks insi
 write tool left without a final newline), progress (`is now green`), two or more of this session's run ids or
 commits (hex words such as `3fa9c21b`; one, a UUID or `ed25519` is fine), a fix that only commits the work when
 the failure was not git's (greps of saved output or a `git log` around the commit change nothing), and a fix that only reads the result (`gh pr view`, `gh run list`, `git status`, `git
-log`, or a tool call whose `action` is `status`, `view` or `list`) unless the failure was that same kind of read.
+log`, or a tool call whose `action` is `status`, `view` or `list`, or whose tool or a proxy's target ends in one, such as
+`nomad_job_status`) unless the failure was that same kind of read. The runs a refusal offers as the fix leave these out.
 A fix that is a tool call is checked the same way on every string in its arguments (`ssh_exec {"command": "sudo …"}`
 is a machine change, a path outside the repository is this machine's), and one that destroys or stops
 something is refused, since a Lesson must never teach that as the way that works: a delete, destroy, purge, prune,

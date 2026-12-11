@@ -839,6 +839,9 @@ test("a gotcha whose fix only records the work, or that is about the agent's own
     ["a multi-line commit after greps", 'grep -c "FAIL" /tmp/test.out; grep -E "^ledger" /tmp/lint.out; git add deploy/x.txt && git commit -m "ledger the pin\n\nre-anchor the fixture; rule 4" && git log --oneline -3', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["a multi-line commit after the fix", 'make lint && git commit -am "lint\n\nfixed; all green"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
     ["greps alone are no commit", 'grep -c "FAIL" /tmp/test.out; make lint', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    // Review of v1.7.5: a commit piped into tee, and a bare cd, still only record (or do) nothing.
+    ["a commit piped into tee", 'git add . && git commit -m wip | tee commit.log', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
+    ["a bare cd", "cd sub; cd ..", "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
   ];
   for (const [name, fixCommand, text, expected] of cases) {
@@ -873,6 +876,8 @@ test("a gotcha whose fix only reads the result (a pr view, git status, a status 
     // Security review of v1.7.5: a read written into a file restores it, and that is a fix.
     ["a restore through git show", bash("make lint"), bash("git show HEAD:src/gen.ts > src/gen.ts 2>/dev/null && make lint"), "make lint fails on src/gen.ts after a stray rewrite; restore src/gen.ts from HEAD with git show and lint passes.", undefined],
     ["a restore through git show alone", bash("make lint"), bash("git show HEAD:src/gen.ts > src/gen.ts"), "make lint fails on src/gen.ts after a stray rewrite; restore src/gen.ts from HEAD with git show and lint passes.", undefined],
+    // Live, 2026-12-11: a job status read through a proxy was offered, and would have been taken, as the fix.
+    ["a status read through a proxy", bash("./scripts/deploy.sh web"), { name: "infra_tools", arguments: { operation: "call", tool: "nomad_job_status", arguments: '{"job_id":"web"}' } }, "./scripts/deploy.sh fails until the web job's port is declared; declare it and the deploy passes.", READS],
     ["a status call", { name: "subagent", arguments: { action: "launch", agent: "worker" } }, { name: "subagent", arguments: { action: "status", id: "run-1" } }, "A subagent launch fails with a 403 on the fast lane model; launch a fresh subagent child with the model named instead of a resume.", READS],
   ];
   for (const [name, fail, fix, lessonText, expected] of cases) {
@@ -2049,6 +2054,24 @@ test("a tool call that worked, cited as a gotcha's failure, is refused without a
   const text = (await exec(tool, { kind: "dead-end", text: "the flaky test passes only with retries; run npm test with --retries 0 to see it", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text;
   assert.match(text, /^not remembered: /, text);
   assert.doesNotMatch(text, /pipe/, text);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("the fixes a refusal offers leave out runs the checks would refuse: a status read, a commit (live, 2026-12-11)", async () => {
+  const entries = chain([
+    userEntry("m1", "install the dependencies"),
+    assistantEntry("a1", "installing", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "with the flag", [{ name: "bash", arguments: { command: "npm ci --legacy-peer-deps" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "added 120 packages", false),
+    assistantEntry("a3", "recording", [{ name: "bash", arguments: { command: 'git add -A && git commit -m "deps\n\nwith the flag"' } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "[main 1a2b3c4] deps", false),
+    assistantEntry("a4", "checking", [{ name: "bash", arguments: { command: "git status --short" } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, entries);
+  const text = (await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "npm ci with the flag", lesson: true }, ctx)).content[0].text;
+  assert.match(text, /Citable now as the fix: C2 \(exit 0\) `npm ci --legacy-peer-deps`\.$/, text);
   assert.deepEqual(sent(emitted), []);
 });
 

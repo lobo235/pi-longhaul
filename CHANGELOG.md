@@ -26,7 +26,11 @@ entries and log event types. Rendered state text, prompt wording and section lay
   two were caught.
 - A fix that only commits the work is refused again when the commit message spans several lines, or when the commit
   sits among greps of saved output or a `git log`. A multi-line message used to split into steps that were not git, so
-  such a fix got through (live: greps, then `git add && git commit -m "…⏎⏎…"`).
+  such a fix got through (live: greps, then `git add && git commit -m "…⏎⏎…"`). A commit piped into `tee` and a fix of
+  nothing but `cd` are refused too. Of the same 114 real gotcha fixes, 8 cite a commit alone; each is now refused.
+- A status read through a proxy (`infra_tools nomad_job_status {…}`, or a proxy's `tool` argument) counts as a read.
+  The runs a refusal offers as the fix leave out any it would refuse, a status read or a commit alone, so the model is
+  not handed an id that fails the next check (live: a refusal offered a job status read and a `git add`).
 
 ## [v1.7.4] - 2026-12-11
 

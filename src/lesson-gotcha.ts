@@ -94,21 +94,33 @@ function verbField(value: unknown, depth = 0): string | undefined {
 // result and got past nothing. Narrow on purpose: none of 114 real gotcha fixes on record matched but those.
 const STATUS_READ = /^(?:timeout\s+\S+\s+)?(?:gh\s+(?:pr|run|issue|release|workflow)\s+(?:view|list|status|checks)|git\s+(?:-C\s+\S+\s+)*(?:status|log|show))\b/;
 const READ_VERBS = new Set(["status", "view", "list"]);
-// A read written into a file (`git show HEAD:x > x`) restores it; `2>&1` and `>/dev/null` write nothing.
-const WRITES_FILE = /(?:^|[^\d&])>>?\s*(?!&|\/dev\/null\b)\S/;
+// A read written into a file (`git show HEAD:x > x`, `&> x`, `1>x`) restores it; `2>&1` and `>/dev/null` write nothing.
+const WRITES_FILE = />>?\s*(?!&|\/dev\/null\b)\S/;
 /** A command's steps, quoted text blanked first: a commit message's own lines and `;` are no steps (2026-12-11). */
 const stepsOf = (command: string) => command.replace(/'[^']*'|"[^"]*"/g, "''").split(/&&|\|\||[;\n|]/).map((part) => part.trim()).filter(Boolean);
-const PLAIN_READ = /^(?:grep|rg|cat|ls|head|tail|wc|echo|printf|true|git\s+(?:-C\s+\S+\s+)*(?:status|log|show|diff))\b/;
+const PLAIN_READ = /^(?:grep|rg|cat|ls|head|tail|tee|wc|echo|printf|true|git\s+(?:-C\s+\S+\s+)*(?:status|log|show|diff))\b/;
+/** Whether a command only commits the work: plain reads around it (a grep of saved output, `git log`) record nothing either (live, 2026-12-11). */
+function recordsOnly(command: string): boolean {
+  const steps = stepsOf(command);
+  const recording = steps.filter((part) => !PLAIN_READ.test(part) || WRITES_FILE.test(part));
+  // A git step, or nothing but cd: a probe (`cd x && rg y`) is left to the check that it has nothing in common.
+  const records = recording.some((part) => /^git\b/.test(part)) || steps.every((part) => /^cd\b/.test(part));
+  return records && recording.every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
+}
+
 /** Whether a run only reads status: each step such a read (quoted text, echo, head and tail aside), or a status call. */
-function readsOnly(item: LessonEvidence, context: ToolContext): boolean {
+function readsOnly(item: LessonEvidence, context: ToolContext, known?: CommandRecord): boolean {
   const command = item.kind === "error" ? context.ledger.errors.find((record) => record.id === item.id)?.sourceCommand : item.text;
   if (!command) return false;
-  const record = context.ledger.commands.find((candidate) => (item.kind === "command" ? candidate.id === item.id : candidate.command === command));
+  const record = known ?? context.ledger.commands.find((candidate) => (item.kind === "command" ? candidate.id === item.id : candidate.command === command));
   if (record?.tool) {
-    if (/(?:^|_)status$/.test(command.split(/\s/, 1)[0])) return true;
+    // A read verb as the field, or ending a tool's name: before the arguments, or a proxy's `tool` (`nomad_job_status`).
+    const readName = (name: string) => /(?:^|_)(?:status|view|list)$/.test(name.toLowerCase());
+    const brace = command.indexOf("{");
+    if ((brace < 0 ? command : command.slice(0, brace)).split(/\s+/).some(readName)) return true;
     try {
-      const args: unknown = JSON.parse(command.slice(command.indexOf("{")));
-      return typeof args === "object" && args !== null && Object.entries(args).some(([key, value]) => VERB_FIELDS.has(key) && typeof value === "string" && READ_VERBS.has(value.toLowerCase()));
+      const args: unknown = JSON.parse(command.slice(brace));
+      return typeof args === "object" && args !== null && Object.entries(args).some(([key, value]) => VERB_FIELDS.has(key) && typeof value === "string" && (READ_VERBS.has(value.toLowerCase()) || ((key === "tool" || key === "name") && readName(value))));
     } catch {
       return false; // a record cut to fit is no JSON
     }
@@ -171,10 +183,7 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   if (SHELL_SLIP.test(text)) return "a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
   if (/\b(?:write|edit) tool\b/i.test(text)) return "a slip with the agent's own tools (a file the write tool left without a final newline) holds in every repository: say only what the repository's check needs, or no Lesson.";
   // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
-  // Plain reads around the commit (a grep of saved output, `git log`) record nothing either (live, 2026-12-11).
-  const recording = stepsOf(fix.text).filter((part) => !PLAIN_READ.test(part) || WRITES_FILE.test(part));
-  const recordsOnly = recording.some((part) => /^git\b/.test(part)) && recording.every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
-  if (recordsOnly && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
+  if (recordsOnly(fix.text) && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (readsOnly(fix, context) && !readsOnly(failure, context)) return `${fix.id} only reads the result (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
   const ids = [...new Set(text.replace(UUID, " ").match(TASK_ID) ?? [])];
@@ -206,9 +215,17 @@ const head = (text: string) => { const line = text.replace(/\s+/g, " ").replace(
  * never sent.
  */
 export function citable(context: ToolContext, want: "failure" | "fix", carries: (text: string) => boolean = containsSecret): string {
+  // A fix offered is one the checks take: never a status read or a commit alone (live, 2026-12-11).
+  const refusedAsFix = (record: CommandRecord) => want === "fix" && (recordsOnly(record.command) || readsOnly({ id: record.id, kind: "command", text: record.command }, context, record));
   const usable = (record: CommandRecord) => record.command !== REDACTED_COMMAND && !carries(record.command) && exited(record, want === "fix");
-  const runs = context.ledger.commands.filter(usable).sort((a, b) => (b.lastRanAt ?? "").localeCompare(a.lastRanAt ?? "")).slice(0, 3)
-    .map((record) => `${record.id} (exit ${record.lastExitCode}) \`${head(record.command)}\``);
+  // Newest first, judged only until three are found: a ledger can hold thousands of runs.
+  const newest = context.ledger.commands.filter(usable).sort((a, b) => (b.lastRanAt ?? "").localeCompare(a.lastRanAt ?? ""));
+  const picked: CommandRecord[] = [];
+  for (const record of newest) {
+    if (picked.length === 3) break;
+    if (!refusedAsFix(record)) picked.push(record);
+  }
+  const runs = picked.map((record) => `${record.id} (exit ${record.lastExitCode}) \`${head(record.command)}\``);
   const errors = want === "fix" ? [] : [...context.ledger.errors].filter((record) => !carries(record.signature))
     .sort((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1))).slice(0, 2).map((record) => `${record.id} \`${head(record.signature)}\``);
   const all = [...runs, ...errors];
