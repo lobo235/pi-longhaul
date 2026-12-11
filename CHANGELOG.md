@@ -8,6 +8,40 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.1] - 2026-12-10
+
+### Fixed
+
+- **A file path is no credential.** An absolute path with a digit and both cases (`/home/user42/dev/App`) fit the
+  long mixed-case shape a random credential has, since base64 allows `/`. Within 40 characters of a credential word
+  (`grep DEPLOY_TOKEN /home/…`, `PWD=/home/…`) it was redacted, and learned as one of the span's credentials without its
+  slash, so the project's path was then taken out of everything the summarizer wrote and every command run in the
+  project was refused as a Lesson's fix (a live session, 2026-12-10). A path is never random-looking now: it starts
+  as one (`~/`, `./`, `../`, `/home/`-style), holds only path characters and has no random-looking segment, so a
+  secret that only starts like a path (`./Hunter2!xyz`, `/app/reset/<key>`) is still one. On five real transcripts the
+  change dropped 6 learned values, every one of them a path.
+- **The newest runs are citable.** The ids a gotcha Lesson can cite came only from what followed the latest
+  compaction, so the runs of the kept window, often the very failure a Lesson is about, had none until the next
+  compaction, which then numbered them before the newer runs and so changed what a cited id meant. The live record
+  now counts the kept window, numbered as the next compaction will number it.
+- **A refused gotcha says why, and what it can cite.** A refusal names the id that failed and why (not in the record:
+  `longhaul_recall` also lists runs a compaction retired, which a Lesson cannot cite; exited 0; exited non-zero, so no
+  fix; not an id at all), names the part that carries a credential (`C4 (the fix)`) rather than "the Lesson or its
+  evidence", and ends with up to three recent runs it can cite, with their exit codes, plus the newest errors for a
+  failure. A live session guessed eight ids before one was taken.
+- **A gotcha's failure must be about the Lesson.** Only the fix was checked against the Lesson, so a live session
+  cited a `sed` error from an hour before for a test run that timed out, and that would have been sent. A failure
+  that shares no word with the Lesson, nor a program it names (`go run`), is refused with the failures it can cite,
+  or no Lesson when none holds it. On 111 eval gotchas from coding and non-coding sessions it refuses 16, every one
+  of them mis-cited or an error that read `(no output)`. Both relevance refusals now end with the ids they can cite.
+- **A Lesson call no longer rescans the whole branch.** Its credential check reads the branch's credentials once and
+  then only what was appended since, so a session of a gigabyte stops pausing about 30 seconds on every Lesson call.
+- **A carried run is redacted again when it is read back**, as a new run and a carried error already were: the
+  ledger in a compaction entry comes from the transcript, which is untrusted, so a command or tool call that carries
+  a credential is `<redacted>` there too, by the same test a new one gets, and a refusal never offers or echoes it. A
+  gotcha whose failure or fix carries one of the span's credentials is refused as such first, before any check that
+  quotes the run.
+
 ## [v1.7.0] - 2026-12-10
 
 ### Added

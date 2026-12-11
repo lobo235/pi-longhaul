@@ -493,7 +493,7 @@ test("a gotcha citing a command that exited 0 or an id the session never issued 
   ]);
   const cases: Array<[string, string, string]> = [
     ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run."],
-    ["an id never issued", "E3", "not remembered: E3 is not in this session's record; a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
+    ["an id never issued", "E3", "not remembered: E3 is not in this session's record (`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite); a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
   ];
   for (const [name, evidence, expected] of cases) {
     const { tool, ctx } = setup(ENABLED, piped);
@@ -1984,4 +1984,100 @@ test("a tool call that worked, cited as a gotcha's failure, is refused without a
   assert.match(text, /^not remembered: /, text);
   assert.doesNotMatch(text, /pipe/, text);
   assert.deepEqual(sent(emitted), []);
+});
+
+test("a refused gotcha says why each id fails and names the ids it can cite now, so the model need not guess (live, 2026-12-10: eight tries)", async () => {
+  const { tool, ctx, emitted } = setup();
+  const text = "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps";
+  const say = async (evidence: string, fix: string) => (await exec(tool, { kind: "dead-end", text, evidence, fix, lesson: true }, ctx)).content[0].text;
+  const unknown = await say("E99", "C2");
+  assert.match(unknown, /^not remembered: E99 is not in this session's record \(`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite\)/, unknown);
+  assert.match(unknown, /Citable now as the failure: C1 \(exit 1\) `npm ci`, E1 `[^`]*EUSAGE/, unknown);
+  const worked = await say("last command", "C2");
+  assert.match(worked, /^not remembered: C2 \(`npm ci --legacy-peer-deps`\) exited 0, so it shows no failure/, worked);
+  const prose = await say("C1", "npm ci with the flag");
+  assert.match(prose, /^not remembered: `npm ci with the flag` is not a run's id; a gotcha Lesson needs `fix`/, prose);
+  assert.match(prose, /Citable now as the fix: C2 \(exit 0\) `npm ci --legacy-peer-deps`/, prose);
+  assert.match(await say("C1", "C1"), /^not remembered: C1 exited 1, so it is no fix; a gotcha Lesson needs `fix`/);
+  assert.match(await say("C1", "C7"), /^not remembered: C7 is not in this session's record \(`longhaul_recall`/);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a credential refusal names the part that carries it, so the model cites another run instead of retrying the same one", async () => {
+  const token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+  const branch = chain([
+    userEntry("m1", "Fix the push"),
+    assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: "git push origin HEAD" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "fatal: Authentication failed for push\n\nCommand exited with code 128", true),
+    assistantEntry("a2", "again", [{ name: "bash", arguments: { command: `git push https://x:${token}@example.com/r.git HEAD` } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "done", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = (await exec(tool, { kind: "dead-end", text: "a git push fails authentication here until the URL carries the push credential", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: C2 \(the fix\) carries a credential/, result);
+  assert.doesNotMatch(result, new RegExp(token));
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a credential the branch shows after an earlier Lesson call is still known at the next one: the scan of a growing branch never goes stale (review SEC-002)", async () => {
+  const { tool, emitted } = setup();
+  const text = "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps";
+  const first = session();
+  assert.match((await exec(tool, { kind: "dead-end", text, evidence: "E99", fix: "C2", lesson: true }, fakeCtx({ branch: first, cwd: "/work/example" }).ctx)).content[0].text, /^not remembered: E99/);
+  const later = chain([...first,
+    assistantEntry("a5", "read it", [{ name: "bash", arguments: { command: "cat deploy/app.env" } }]),
+    toolResultEntry("r5", "a5-t0", "bash", "DB_PASSWORD=Summer2024x", false),
+    assistantEntry("a6", "use it", [{ name: "bash", arguments: { command: "npm ci --legacy-peer-deps --db Summer2024x" } }]),
+    toolResultEntry("r6", "a6-t0", "bash", "added 12 packages", false),
+  ]);
+  const result = (await exec(tool, { kind: "dead-end", text: `${text} and the db flag`, evidence: "C1", fix: "C4", lesson: true }, fakeCtx({ branch: later, cwd: "/work/example" }).ctx)).content[0].text;
+  assert.match(result, /^not remembered: C4 \(the fix\) carries a credential/, result);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a cited run whose command says pipe is no pipe: the refusal still says a gotcha needs evidence", async () => {
+  const branch = chain([
+    userEntry("m1", "run the pipeline"),
+    assistantEntry("a1", "go", [{ name: "bash", arguments: { command: "npm run pipeline" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "done", false),
+  ]);
+  const { tool, ctx } = setup(ENABLED, branch);
+  const result = (await exec(tool, { kind: "dead-end", text: "the pipeline needs the lock first", evidence: "last command", fix: "C1", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: C1 \(`npm run pipeline`\) exited 0, so it shows no failure; a gotcha Lesson needs `evidence`/, result);
+});
+
+test("a fix that carries a span credential is refused as one before any check that would quote it (review SEC-004)", async () => {
+  const branch = chain([
+    userEntry("m1", "seed the db"),
+    assistantEntry("a1", "read it", [{ name: "bash", arguments: { command: "cat deploy/app.env" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "DB_PASSWORD=Summer2024x", false),
+    assistantEntry("a2", "test", [{ name: "bash", arguments: { command: "npm test" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "1 failing\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "./bin/seed --db Summer2024x" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "seeded", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const result = (await exec(tool, { kind: "dead-end", text: "an unrelated note about caching", evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: C3 \(the fix\) carries a credential/, result);
+  assert.doesNotMatch(result, /Summer2024x/);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a gotcha's failure must be about the Lesson: an unrelated earlier failure is refused with the failures it can cite, a two-letter program named in the text is not (live, 2026-12-10)", async () => {
+  const branch = chain([
+    userEntry("m1", "fix the exit code check"),
+    assistantEntry("a1", "edit", [{ name: "bash", arguments: { command: "sed -i s/a/b/" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "sed: no input files\n\nCommand exited with code 4", true),
+    assistantEntry("a2", "run", [{ name: "bash", arguments: { command: "go run ./cmd/check" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "exit status 2\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "build", [{ name: "bash", arguments: { command: "go build -o bin/check ./cmd/check && ./bin/check; echo $?" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "2", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const text = "`go run` does not pass the program's own exit status through (2 shows as 1); build the check with `go build -o bin/check` when the exit code matters.";
+  const refused = (await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C3", lesson: true }, ctx)).content[0].text;
+  assert.match(refused, /^not remembered: C1 \(`sed -i s\/a\/b\/`\) has nothing in common with the Lesson: cite the failure it is about/, refused);
+  assert.match(refused, /Citable now as the failure: C2 \(exit 1\) `go run \.\/cmd\/check`/, refused);
+  assert.match((await exec(tool, { kind: "dead-end", text, evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
+  assert.equal(sent(emitted).length, 1);
 });

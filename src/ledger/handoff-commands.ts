@@ -132,7 +132,8 @@ const isoOf = (at: number | undefined): string | undefined => (at === undefined 
  * carries a secret is recorded as `<redacted>`. Records are copied, never mutated in place.
  */
 export function mergeRuns(previous: CommandRecord[], runs: ObservedRun[], pass: number): CommandRecord[] {
-  const records = previous.map((record) => ({ ...record }));
+  // A carried record is read back from the transcript, which is untrusted: redacted again, as a new run is (mergeErrors).
+  const records = previous.map((record) => ({ ...record, command: redactCommand(record.command) }));
   let nextId = records.reduce((max, record) => Math.max(max, idNumber(record.id)), 0) + 1;
   for (const run of runs) {
     const text = redactCommand(run.command);

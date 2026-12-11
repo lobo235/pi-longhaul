@@ -131,7 +131,11 @@ export function toolRunText(name: string, args: unknown): string | undefined {
   } catch {
     return REDACTED_COMMAND; // nesting deeper than the engine can write (Node 22, SEC-009): fail closed, never throw (T1)
   }
-  const text = `${head} ${json ?? "{}"}`;
+  return redactToolRun(`${head} ${json ?? "{}"}`);
+}
+
+/** A tool call's record text, or `<redacted>` when anything in it names or holds a credential; also for a carried one (handoff.ts). */
+export function redactToolRun(text: string): string {
   return CREDENTIAL_NAME.test(text) || LOGIN_NAME.test(text) || containsSecret(text) || scrubCredentials(text).redacted > 0 ? REDACTED_COMMAND : text;
 }
 

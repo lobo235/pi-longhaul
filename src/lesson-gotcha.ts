@@ -3,6 +3,7 @@
 import { homedir } from "node:os";
 
 import type { CommandRecord, ErrorRecord } from "./ledger/handoff.ts";
+import { containsSecret, REDACTED_COMMAND } from "./ledger/handoff-commands.ts";
 import type { LessonEvidence } from "./lessons.ts";
 import { stringsIn } from "./learned.ts";
 import { machineChange, outsidePath, packageInstall } from "./machine-change.ts";
@@ -101,6 +102,32 @@ function toolCallOf(fix: LessonEvidence, context: ToolContext): { strings: strin
   return { strings: stringsIn(args), ...(verb ? { destroys: verb } : {}) };
 }
 
+/** The program each part of a command runs (`go`, `sed`), whatever its length, `cd` aside. */
+const programsOf = (command: string) => command.split(/&&|\|\|?|[;\n]/)
+  .map((part) => /^\s*(?:\w+=\S*\s+)*([\w.+-]+)/.exec(part)?.[1]?.toLowerCase())
+  .filter((name): name is string => name !== undefined && name !== "cd" && name.length >= 2);
+/** Whether `failure` shares a word with `text`, or is a command whose program the text names (`go run`: two letters). */
+function isAbout(failure: LessonEvidence, text: string): boolean {
+  const words = commandWords(text);
+  if ([...commandWords(failure.text)].some((word) => words.has(word))) return true;
+  const tokens = new Set(text.toLowerCase().match(/[a-z0-9_.+-]+/g) ?? []);
+  return failure.kind === "command" && programsOf(failure.text).some((name) => tokens.has(name));
+}
+
+/**
+ * Whether a gotcha's failure or fix is about something else, with the kind of id a refusal should then offer; checked
+ * after every other refusal, since each of those says more. A failure with no word of the Lesson is an earlier one,
+ * cited because one was required (live, 2026-12-10: a `sed` error for a test that timed out; 16 of 111 eval gotchas, all
+ * mis-cited or `(no output)`). A fix with no word of the Lesson or its failure is another command (live L3, and 6 of 109
+ * eval gotchas: a probe, `ls; cat README*`, a bare commit); the 2 good ones among those 6 pass once the text names it.
+ */
+export function unrelated(text: string, failure: LessonEvidence, fix: LessonEvidence): { text: string; cite: "failure" | "fix" } | undefined {
+  if (!isAbout(failure, text)) return { text: `${failure.id} (\`${head(failure.text)}\`) has nothing in common with the Lesson: cite the failure it is about, and name what failed in the text. If no record holds that failure (a pipe can hide one), no Lesson.`, cite: "failure" };
+  const about = new Set([...commandWords(text), ...commandWords(failure.text)]);
+  if (![...commandWords(fix.text)].some((word) => about.has(word))) return { text: `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`, cite: "fix" };
+  return undefined;
+}
+
 /** Why a gotcha would teach later sessions something that is not a fact about the repository, or undefined. */
 export function gotchaProblem(text: string, failure: LessonEvidence, fix: LessonEvidence, context: ToolContext, cwd: string): string | undefined {
   if (fix.text.length > EVIDENCE_TEXT_MAX) return `${fix.id} is too long to teach (over ${EVIDENCE_TEXT_MAX} characters): a gotcha's fix is one command a later session can run.`;
@@ -127,19 +154,49 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   if (told) return `the text shows \`${told.slice(0, 200)}\`, which changes this machine, even as the command that fails: a later session may run it. Describe that failure in words, and keep the way that works from the repository.`;
   const path = outsidePath(text, cwd, homedir());
   if (path) return `a gotcha holds for the repository on any machine; \`${path}\` is this machine's. Leave it out, or no Lesson.`;
-  // Last, since every refusal above says more. A fix with no word of the Lesson or its failure is another command, cited because one was required (live L3, and
-  // 6 of 109 eval gotchas: a probe, `ls; cat README*`, a bare commit). The 2 good ones among those 6 pass once the text names the command.
-  const about = new Set([...commandWords(text), ...commandWords(failure.text)]);
-  if (![...commandWords(fix.text)].some((word) => about.has(word))) return `${fix.id} (\`${fix.text.slice(0, 120)}\`) has nothing in common with the Lesson or its failure: cite the command or tool call that got past the failure, and name it or what it changes in the text. If no record holds it, no Lesson.`;
   return undefined;
 }
 
+const NOT_IN_RECORD = "is not in this session's record (`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite).";
+const head = (text: string) => { const line = text.replace(/\s+/g, " ").replace(/`/g, "'").trim(); return line.length > 60 ? `${line.slice(0, 59)}…` : line; };
+
+/**
+ * The ids a gotcha can cite now, newest first, as a sentence to append to a refusal: the model sees no id for the runs
+ * of the span it is in, and guessed eight times in a live session (2026-12-10). Redacted runs are left out: they are
+ * never sent.
+ */
+export function citable(context: ToolContext, want: "failure" | "fix", carries: (text: string) => boolean = containsSecret): string {
+  const usable = (record: CommandRecord) => record.command !== REDACTED_COMMAND && !carries(record.command) && exited(record, want === "fix");
+  const runs = context.ledger.commands.filter(usable).sort((a, b) => (b.lastRanAt ?? "").localeCompare(a.lastRanAt ?? "")).slice(0, 3)
+    .map((record) => `${record.id} (exit ${record.lastExitCode}) \`${head(record.command)}\``);
+  const errors = want === "fix" ? [] : [...context.ledger.errors].filter((record) => !carries(record.signature))
+    .sort((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1))).slice(0, 2).map((record) => `${record.id} \`${head(record.signature)}\``);
+  const all = [...runs, ...errors];
+  return all.length ? ` Citable now as the ${want}: ${all.join(", ")}.` : "";
+}
+
+/** Why `named` is no fix a gotcha can cite, as the start of a refusal; empty when nothing was named. */
+export function notAFix(named: string, context: ToolContext): string {
+  if (!named) return "";
+  const id = namedId(named, context.ledger);
+  if (!/^[CEuq]\d+$/.test(id)) return `\`${head(named)}\` is not a run's id; `;
+  const record = context.ledger.commands.find((candidate) => candidate.id === id);
+  if (!/^C\d+$/.test(id)) return `${id} is not a run; `;
+  if (!record) return `${id} ${NOT_IN_RECORD.replace(/\.$/, "")}; `;
+  return typeof record.lastExitCode === "number" ? `${id} exited ${record.lastExitCode}, so it is no fix; ` : `${id} has no exit code yet; `;
+}
+
 /** Why `named` is not a failure a gotcha can cite, when the record can say: chiefly a pipe that exited 0 (2026-12-10). */
-export function notAFailure(named: string, context: ToolContext): string | undefined {
+/** The end of the pipe refusal, which a caller tells apart by it: the cited command's own text may say "pipe". */
+export const PIPE_HIDES = "a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.";
+
+export function notAFailure(named: string, context: ToolContext, carries: (text: string) => boolean = containsSecret): string | undefined {
   const id = namedId(named, context.ledger);
   if (!/^[CE]\d+$/.test(id)) return undefined;
   const record = context.ledger.commands.find((candidate) => candidate.id === id);
-  if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} is not in this session's record.`;
+  if (!record && !context.ledger.errors.some((candidate) => candidate.id === id)) return `${id} ${NOT_IN_RECORD}`;
   if (record?.lastExitCode !== 0) return undefined;
-  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${id} exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run.` : `${id} exited 0, so it shows no failure.`;
+  // An alias or a command's text names the run it resolved to, so the model sees which run it cited.
+  const cited = named === id || carries(record.command) ? id : `${id} (\`${head(record.command)}\`)`;
+  return !record.tool && /\|(?!\|)/.test(record.command.replace(/\|\|/g, "")) ? `${cited} exited 0, so it shows no failure: ${PIPE_HIDES}` : `${cited} exited 0, so it shows no failure.`;
 }

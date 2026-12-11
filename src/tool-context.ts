@@ -45,9 +45,14 @@ export function messagesInContext(branch: SessionEntry[]): AgentMessage[] {
   return branch.slice(start).filter((entry) => entry.type === "message").map((entry) => (entry as { message: AgentMessage }).message);
 }
 
-/** The live ledger alone, for a caller that needs no index, log or files (recall what=output). */
+/**
+ * The live ledger alone, for a caller that needs no index, log or files (recall what=output): the carried ledger plus
+ * every message still in context. The kept window counts: the compaction that kept it recorded only what it summarized,
+ * and the next one summarizes the window first, so its runs get here the ids that compaction will give them. Reading
+ * only past the compaction entry left the newest runs with no id (a live failure two minutes old, 2026-12-10).
+ */
 export function liveLedger(branch: SessionEntry[]): ToolContext["ledger"] {
-  const handoff = collectHandoff({ branchEntries: branch, messages: messagesSinceLastCompaction(branch) });
+  const handoff = collectHandoff({ branchEntries: branch, messages: messagesInContext(branch) });
   return { commands: handoff.commands, errors: handoff.errors };
 }
 
