@@ -1,6 +1,6 @@
 # Longhaul
 
-![Longhaul against pi's own compaction: what the model sees after a compaction (a new ~5k-token summary plus replayed old reasoning, against a state under 3.4k tokens and room for work), the same small state at compaction 1 and 90, and how each compaction works: code writes the facts, the model answers one checked diff, the next span starts clean](https://raw.githubusercontent.com/lobo235/pi-longhaul/main/.github/assets/infographic.png)
+![Longhaul against pi's own compaction: what the model sees after a compaction (a new ~5k-token summary plus replayed old reasoning, against a state of about 3.4k tokens and room for work), the same small state at compaction 1 and 90, Lessons kept for the next session, and how each compaction works: code writes the facts, the model answers one checked diff, the next span starts clean](https://raw.githubusercontent.com/lobo235/pi-longhaul/main/.github/assets/infographic.png)
 
 **Keep a pi session working all night.** Longhaul is a compactor for [pi](https://github.com/earendil-works/pi)
 that carries your session forward instead of rewriting it: your rules stay in your own words, most of the state

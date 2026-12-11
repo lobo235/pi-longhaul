@@ -1,0 +1,146 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;0,9..144,900;1,9..144,400&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=block" rel="stylesheet">
+<style>
+:root { --paper:#f5efe3; --ink:#1f2421; --muted:#6b6458; --rule:#d8cdb8; --teal:#0e5e5a; --rust:#b4441b; --night:#18242c; --lamp:#e8a33d; --sage:#55762f; --leaf:#a9c97f; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { width:2000px; height:1400px; background:var(--paper); color:var(--ink); font-family:"IBM Plex Sans",sans-serif; position:relative; overflow:hidden; }
+.mono { font-family:"IBM Plex Mono",monospace; }
+.abs { position:absolute; }
+.label { font-family:"IBM Plex Mono",monospace; font-size:17px; letter-spacing:4px; font-weight:600; }
+.kicker { left:96px; top:70px; color:var(--rust); }
+h1 { left:90px; top:92px; font-family:"Fraunces",serif; font-weight:900; font-size:132px; letter-spacing:-3px; line-height:1; }
+.tag { left:96px; top:244px; font-family:"Fraunces",serif; font-style:italic; font-size:38px; color:#3a3f3b; }
+.stats { right:96px; top:84px; display:flex; }
+.stat { padding:0 34px; border-left:2px solid var(--rule); width:290px; }
+.stat:first-child { border-left:none; }
+.stat b { display:block; font-family:"Fraunces",serif; font-weight:700; font-size:64px; line-height:1.05; color:var(--teal); }
+.stat b small { font-size:38px; color:var(--muted); }
+.stat .what { display:block; font-size:19px; margin-top:8px; line-height:1.35; }
+.stat i { display:block; font-style:normal; font-size:17px; color:var(--muted); margin-top:4px; }
+.statnote { right:96px; top:272px; font-size:15px; color:var(--muted); letter-spacing:1px; }
+
+/* what the model sees */
+.cmp-label { left:96px; top:348px; color:var(--rust); }
+.rowname { left:96px; width:210px; font-family:"Fraunces",serif; font-weight:700; font-size:30px; line-height:1.1; }
+.rowname i { display:block; font-family:"IBM Plex Sans",sans-serif; font-style:normal; font-weight:400; font-size:16px; color:var(--muted); margin-top:4px; }
+.bar { left:330px; height:72px; display:flex; }
+.seg { height:72px; display:flex; flex-direction:column; justify-content:center; padding:0 14px; font-size:16px; line-height:1.25; overflow:hidden; white-space:nowrap; }
+.seg b { font-weight:600; font-size:17px; }
+.cmp-note { left:330px; top:592px; width:1574px; font-size:16px; color:var(--muted); line-height:1.45; }
+
+/* the night shift */
+.band { left:0; top:660px; width:2000px; height:360px; background:linear-gradient(90deg,#121b21 0%,#1b2a33 60%,#3a3b3a 80%,#8a5a2e 100%); }
+.dawn { left:1100px; top:660px; width:900px; height:262px; background:radial-gradient(ellipse 70% 95% at 100% 100%, rgba(240,170,80,.42) 0%, rgba(200,120,60,.16) 45%, rgba(0,0,0,0) 75%); }
+.sun { left:1806px; top:752px; width:92px; height:92px; border-radius:50%; background:radial-gradient(circle at 42% 40%, #fff1c9 0%, #f9cf72 45%, #f0a743 100%); box-shadow:0 0 28px 8px rgba(249,207,114,.55), 0 0 90px 36px rgba(240,167,67,.28), 0 0 180px 80px rgba(232,163,61,.12); }
+.moon { left:1240px; top:684px; width:46px; height:46px; border-radius:50%; box-shadow:-13px 7px 0 0 #f3ead2; filter:drop-shadow(0 0 10px rgba(243,234,210,.45)); transform:translateX(13px); }
+.star { position:absolute; border-radius:50%; background:#f3ead2; }
+.road { left:0; top:922px; width:2000px; height:58px; background:#0d1317; border-top:3px solid #34424a; border-bottom:3px solid #34424a; }
+.lane { left:0; top:949px; width:2000px; height:4px; background:repeating-linear-gradient(90deg,var(--lamp) 0 46px,transparent 46px 88px); opacity:.8; }
+.band-label { left:96px; top:690px; color:var(--lamp); }
+.band-sub { left:96px; top:722px; font-family:"Fraunces",serif; font-size:30px; color:#efe8d8; }
+.capnote { left:96px; top:786px; width:360px; font-size:19px; line-height:1.5; color:#d9d3c4; }
+.capnote b { color:var(--lamp); font-weight:600; }
+.stop { width:130px; text-align:center; top:772px; }
+.stop .num { font-family:"IBM Plex Mono",monospace; font-size:17px; color:#e9e2d2; margin-bottom:8px; letter-spacing:1px; }
+.cargo { margin:0 auto; width:100px; height:84px; border-radius:10px; background:var(--lamp); color:var(--night); display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow:0 0 34px rgba(232,163,61,.35); }
+.cargo b { font-family:"IBM Plex Mono",monospace; font-size:15px; letter-spacing:1px; }
+.cargo i { font-style:normal; font-size:13px; margin-top:3px; }
+.post { margin:0 auto; width:3px; height:26px; background:var(--lamp); opacity:.7; }
+.span { top:990px; color:#aeb6af; font-size:16px; text-align:center; width:200px; }
+.stop.next { width:170px; }
+.stop.next .cargo { background:var(--leaf); box-shadow:0 0 34px rgba(169,201,127,.35); }
+.stop.next .post { background:var(--leaf); }
+.lessons { left:1330px; top:690px; width:440px; font-size:18px; line-height:1.45; color:#d9d3c4; }
+.lessons b { color:var(--leaf); font-weight:600; }
+.dots { left:1186px; top:832px; font-family:"Fraunces",serif; font-size:52px; color:var(--lamp); letter-spacing:10px; }
+
+/* at each compaction */
+.steps-label { left:96px; top:1054px; color:var(--rust); }
+.step { top:1092px; width:572px; border-top:5px solid; padding-top:18px; }
+.step h3 { font-family:"Fraunces",serif; font-weight:700; font-size:31px; margin-bottom:10px; line-height:1.15; }
+.step h3 span { font-weight:900; margin-right:10px; }
+.step p { font-size:19px; line-height:1.5; color:#34392f; }
+.chip { display:inline-block; margin-top:14px; font-size:14px; letter-spacing:2px; padding:6px 12px; border:2px solid; border-radius:4px; font-weight:600; }
+.foot { left:96px; right:96px; top:1334px; border-top:2px solid var(--rule); padding-top:16px; display:flex; justify-content:space-between; align-items:baseline; font-size:16px; color:var(--muted); }
+.foot .install { color:var(--ink); font-size:21px; font-weight:600; }
+</style></head><body>
+<div class="abs label kicker">A COMPACTOR FOR PI</div>
+<h1 class="abs">Longhaul</h1>
+<div class="abs tag">Keep a pi session working all night.</div>
+
+<div class="abs stats">
+  <div class="stat"><b>220<small>/227</small></b><span class="what">standing rules still in force</span><i>pi's own compaction: 187</i></div>
+  <div class="stat"><b>10 s</b><span class="what">per compaction, median</span><i>pi's own compaction: 54 s</i></div>
+  <div class="stat"><b>918</b><span class="what">output tokens per compaction</span><i>pi's own compaction: 5,063</i></div>
+</div>
+<div class="abs statnote mono">76 COMPACTIONS · 6 SESSIONS · SAME LOCAL 27B MODEL AND SETTINGS FOR BOTH</div>
+
+<div class="abs label cmp-label">WHAT THE MODEL WAKES UP TO AFTER A COMPACTION</div>
+<div class="abs rowname" style="top:396px">pi's own<i>rewritten every time</i></div>
+<div class="abs bar" style="top:392px">
+  <div class="seg" style="width:318px;background:var(--rust);color:#fff3e8"><b>A new summary</b>~5k tokens, regenerated</div>
+  <div class="seg" style="width:880px;color:#fff3e8;background:repeating-linear-gradient(135deg,#8f3412 0 14px,#a13d17 14px 28px)"><b>The model's old reasoning, replayed</b>pages of chain-of-thought it already acted on</div>
+  <div class="seg" style="width:376px;background:#c9bfa9;color:var(--ink)"><b>Recent turns</b>tool input and output</div>
+</div>
+<div class="abs rowname" style="top:494px;color:var(--teal)">Longhaul<i>carried forward</i></div>
+<div class="abs bar" style="top:490px">
+  <div class="seg" style="width:214px;background:var(--teal);color:#e8f3f1"><b>The state</b>~3.4k tokens</div>
+  <div class="seg" style="width:376px;background:#c9bfa9;color:var(--ink)"><b>Recent turns</b>tool input and output</div>
+  <div class="seg" style="width:984px;border:2px dashed var(--teal);color:var(--teal);background:#e7efe9"><b>Room for actual work</b>no summary to regenerate, no stale reasoning to re-read</div>
+</div>
+<div class="abs cmp-note">Proportions from measurements; recent turns drawn alike. pi's summary is its 5,063-token mean output. In one measured session, pi's kept window carried 57k characters of old reasoning against 2.2k of visible text.</div>
+
+<div class="abs band"></div>
+<div class="abs road"></div>
+<div class="abs lane"></div>
+<div class="abs" style="left:0;top:660px;width:2000px;height:262px;overflow:hidden"><div style="position:relative;top:-660px"><div class="abs dawn"></div><div id="stars"></div><div class="abs moon"></div><div class="abs sun"></div></div></div>
+<div class="abs label band-label">THE NIGHT SHIFT</div>
+<div class="abs band-sub">The same small state at the first compaction and the ninetieth.</div>
+<div class="abs lessons"><b>Lessons</b> (opt-in): a rule you gave, or a gotcha with its working fix, checked on evidence and kept by a store you choose for the next session.</div>
+<div class="abs capnote">Rules stay in <b>your own words</b>, values keep <b>their source</b>, and withdrawn rules are <b>retired</b>. Nothing is paraphrased away by a rewrite.</div>
+
+<div class="abs stop" style="left:540px"><div class="num">#1</div><div class="cargo"><b>STATE</b><i>~3.4k</i></div><div class="post"></div></div>
+<div class="abs stop" style="left:780px"><div class="num">#2</div><div class="cargo"><b>STATE</b><i>~3.4k</i></div><div class="post"></div></div>
+<div class="abs stop" style="left:1020px"><div class="num">#3</div><div class="cargo"><b>STATE</b><i>~3.4k</i></div><div class="post"></div></div>
+<div class="abs dots">· · ·</div>
+<div class="abs stop" style="left:1330px"><div class="num">#90</div><div class="cargo"><b>STATE</b><i>~3.4k</i></div><div class="post"></div></div>
+<div class="abs stop next" style="left:1580px"><div class="num">next session</div><div class="cargo"><b>LESSONS</b><i>checked</i></div><div class="post"></div></div>
+<div class="abs span" style="left:625px">a span of work</div>
+<div class="abs span" style="left:865px">a span of work</div>
+<div class="abs span" style="left:1565px;color:#f3dcae">morning</div>
+
+<div class="abs label steps-label">HOW EACH COMPACTION WORKS</div>
+<div class="abs step" style="left:96px;border-color:var(--teal)">
+  <h3><span style="color:var(--teal)">01</span>Code writes the facts</h3>
+  <p>Commands and exit codes, errors, files, the git branch and tree, values the session learned. Your standing rules are copied verbatim, with the message they came from.</p>
+  <span class="chip mono" style="color:var(--teal)">NO MODEL CALL</span></div>
+<div class="abs step" style="left:714px;border-color:var(--rust)">
+  <h3><span style="color:var(--rust)">02</span>The model answers one small diff</h3>
+  <p>Only what code cannot know: which messages set or lift a rule, decisions and dead ends with evidence, what comes next. Every quote is checked against the transcript.</p>
+  <span class="chip mono" style="color:var(--rust)">CHECKED BEFORE ACCEPTED</span></div>
+<div class="abs step" style="left:1332px;border-color:var(--sage)">
+  <h3><span style="color:var(--sage)">03</span>The next span starts clean</h3>
+  <p>The state, then recent tool input and output, without the stale reasoning. What no longer fits stays on pi's transcript, and <span class="mono" style="font-size:17px">longhaul_recall</span> fetches it back.</p>
+  <span class="chip mono" style="color:var(--sage)">NOTHING LOST, ONLY RETIRED</span></div>
+
+<div class="abs foot"><span class="install mono">pi install npm:pi-longhaul</span><span>Method and numbers: README and docs/evaluation.md · github.com/lobo235/pi-longhaul</span></div>
+<script>
+// Seeded, so every render places the same stars; thinning toward the dawn on the right.
+let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const sky = document.getElementById("stars"); let placed = 0;
+while (placed < 150) {
+  const x = 20 + rand() * 1960, y = 668 + rand() * 238;
+  if (rand() > Math.pow(1 - x / 2000, 1.6) * 1.1) continue;          // fewer toward morning
+  if (x < 1010 && y < 768) continue;                                  // the band's label and line
+  if (x < 470 && y > 778) continue;                                   // the note on the left
+  if (x > 1720 && y > 700 && y < 900) continue;                       // the sun
+  if (x > 1310 && x < 1790 && y < 778) continue;                      // the Lessons note
+  if (x > 520 && y > 764 && y < 800) continue;                        // the stops' numbers
+  if (x > 1170 && x < 1320 && y > 820 && y < 880) continue;           // the dots
+  const size = rand() < 0.12 ? 3 : rand() < 0.5 ? 2 : 1.4;
+  sky.insertAdjacentHTML("beforeend", `<div class="star" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px;width:${size}px;height:${size}px;opacity:${(0.35 + rand() * 0.6).toFixed(2)}${size === 3 ? ";box-shadow:0 0 6px rgba(243,234,210,.7)" : ""}"></div>`);
+  placed++;
+}
+</script>
+</body></html>

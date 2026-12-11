@@ -73,11 +73,14 @@ step 3 is still a maintainer's to run before merging.
 
 ## Releasing (maintainers)
 
-1. Set `version` in `package.json` (and the lockfile: `npm install --package-lock-only`). A version with a
+1. A change that moves a number or a story point `.github/assets/infographic.png` shows regenerates it in that same
+   change: edit `.github/assets/infographic.html`, run `scripts/render-infographic.sh`, and look at the result. The
+   image is the pi.dev card, and it only updates with a release.
+2. Set `version` in `package.json` (and the lockfile: `npm install --package-lock-only`). A version with a
    `-` (`1.0.0-rc.1`) is published under the `next` dist-tag, anything else under `latest`. Point `pi.image` in `package.json` at the new tag too: the release job checks it.
-2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [vX.Y.Z] - YYYY-MM-DD`, with the `v`: the release job
+3. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [vX.Y.Z] - YYYY-MM-DD`, with the `v`: the release job
    checks for it. Put a fresh empty `## [Unreleased]` above it.
-3. Merge to `main`, tag that commit `vX.Y.Z`, and push the tag. `release.yml` re-runs the tests, the smoke and the
+4. Merge to `main`, tag that commit `vX.Y.Z`, and push the tag. `release.yml` re-runs the tests, the smoke and the
    package check, then waits in the `npm` environment for a maintainer's approval and publishes with provenance.
 
 The first publish of a new package cannot go through the workflow: npm configures a trusted publisher only for a
