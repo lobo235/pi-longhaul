@@ -189,6 +189,8 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     // would read `<redacted>` as words or quote the run.
     const redacted = ([[evidence, "the evidence"], [fix, "the fix"]] as const).find(([item]) => item.text === REDACTED_VALUE || checks.carries?.(item.text));
     if (redacted) return fail(`${redacted[0].id} (${redacted[1]}) ${CREDENTIAL_REFUSAL}`);
+    // The checks below quote the text, so a credential in it is refused as one first (review of v1.7.5, SEC-001).
+    if (checks.carries?.(text)) return fail(`the Lesson's text ${CREDENTIAL_REFUSAL}`);
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
     const off = unrelated(text, evidence, fix, cwd);

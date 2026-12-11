@@ -639,6 +639,9 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
     ["a commit and a run", "make lint fails on the generated client; regenerate it first. Committed 5c8e1f02d, relaunched as a91b7c3e0.", TASK_IDS("5c8e1f02d, a91b7c3e0")],
     ["one commit named", "make lint fails on any tree after commit 5c8e1f02d renamed the client; `go run` staticcheck at the pinned version.", undefined],
     ["digits only", "make lint fails on port 284229928's config; `go run` staticcheck at the pinned version.", undefined],
+    // Security review of v1.7.5 (SEC-002): one UUID is two hex runs, and a key type sits beside a commit; each is one fact.
+    ["one UUID", "make lint fails on fixture 3fa85f64-5717-4562-b3fc-2c963f66afa6; `go run` staticcheck at the pinned version.", undefined],
+    ["a key type and a commit", "make lint rejects the ed25519 test key added in 5c8e1f02d; `go run` staticcheck at the pinned version.", undefined],
   ];
   for (const [name, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
@@ -2085,6 +2088,24 @@ test("a fix that carries a span credential is refused as one before any check th
   const result = (await exec(tool, { kind: "dead-end", text: "an unrelated note about caching", evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text;
   assert.match(result, /^not remembered: C3 \(the fix\) carries a credential/, result);
   assert.doesNotMatch(result, /Summer2024x/);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a text that carries a hex span credential is refused as one, never quoted back as a run id (review of v1.7.5, SEC-001)", async () => {
+  const branch = chain([
+    userEntry("m1", "seed the db"),
+    assistantEntry("a1", "read it", [{ name: "bash", arguments: { command: "cat deploy/app.env" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "DB_PASSWORD=3e9fa07c1b44", false),
+    assistantEntry("a2", "test", [{ name: "bash", arguments: { command: "npm test" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "1 failing: no database password\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "set -a && . deploy/app.env && npm test" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "12 passing", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const text = "npm test fails with no database password until DB_PASSWORD=3e9fa07c1b44 is exported, as since 5c8e1f02d.";
+  const result = (await exec(tool, { kind: "dead-end", text, evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: the Lesson's text carries a credential/, result);
+  assert.doesNotMatch(result, /3e9fa07c1b44/);
   assert.deepEqual(sent(emitted), []);
 });
 
