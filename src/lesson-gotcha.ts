@@ -94,6 +94,11 @@ function verbField(value: unknown, depth = 0): string | undefined {
 // result and got past nothing. Narrow on purpose: none of 114 real gotcha fixes on record matched but those.
 const STATUS_READ = /^(?:timeout\s+\S+\s+)?(?:gh\s+(?:pr|run|issue|release|workflow)\s+(?:view|list|status|checks)|git\s+(?:-C\s+\S+\s+)*(?:status|log|show))\b/;
 const READ_VERBS = new Set(["status", "view", "list"]);
+// A read written into a file (`git show HEAD:x > x`) restores it; `2>&1` and `>/dev/null` write nothing.
+const WRITES_FILE = /(?:^|[^\d&])>>?\s*(?!&|\/dev\/null\b)\S/;
+/** A command's steps, quoted text blanked first: a commit message's own lines and `;` are no steps (2026-12-11). */
+const stepsOf = (command: string) => command.replace(/'[^']*'|"[^"]*"/g, "''").split(/&&|\|\||[;\n|]/).map((part) => part.trim()).filter(Boolean);
+const PLAIN_READ = /^(?:grep|rg|cat|ls|head|tail|wc|echo|printf|true|git\s+(?:-C\s+\S+\s+)*(?:status|log|show|diff))\b/;
 /** Whether a run only reads status: each step such a read (quoted text, echo, head and tail aside), or a status call. */
 function readsOnly(item: LessonEvidence, context: ToolContext): boolean {
   const command = item.kind === "error" ? context.ledger.errors.find((record) => record.id === item.id)?.sourceCommand : item.text;
@@ -108,9 +113,8 @@ function readsOnly(item: LessonEvidence, context: ToolContext): boolean {
       return false; // a record cut to fit is no JSON
     }
   }
-  const steps = command.replace(/'[^']*'|"[^"]*"/g, "''").split(/&&|\|\||[;\n|]/).map((part) => part.trim()).filter((part) => part && !/^(?:echo|printf|head|tail|true|cd)\b/.test(part));
-  // A read written into a file (`git show HEAD:x > x`) restores it; `2>&1` and `>/dev/null` write nothing.
-  return steps.length > 0 && steps.every((step) => STATUS_READ.test(step) && !/(?:^|[^\d&])>>?\s*(?!&|\/dev\/null\b)\S/.test(step));
+  const steps = stepsOf(command).filter((part) => !/^(?:echo|printf|head|tail|true|cd)\b/.test(part));
+  return steps.length > 0 && steps.every((step) => STATUS_READ.test(step) && !WRITES_FILE.test(step));
 }
 
 /** A fix that is a tool call: the strings in its arguments, and the part of its name that destroys something, if any (SEC-002). */
@@ -167,7 +171,9 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   if (SHELL_SLIP.test(text)) return "a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
   if (/\b(?:write|edit) tool\b/i.test(text)) return "a slip with the agent's own tools (a file the write tool left without a final newline) holds in every repository: say only what the repository's check needs, or no Lesson.";
   // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
-  const recordsOnly = fix.text.split(/&&|\|\||[;\n]/).map((part) => part.trim()).filter(Boolean).every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
+  // Plain reads around the commit (a grep of saved output, `git log`) record nothing either (live, 2026-12-11).
+  const recording = stepsOf(fix.text).filter((part) => !PLAIN_READ.test(part) || WRITES_FILE.test(part));
+  const recordsOnly = recording.some((part) => /^git\b/.test(part)) && recording.every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
   if (recordsOnly && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (readsOnly(fix, context) && !readsOnly(failure, context)) return `${fix.id} only reads the result (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";

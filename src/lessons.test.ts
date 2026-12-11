@@ -835,6 +835,10 @@ test("a gotcha whose fix only records the work, or that is about the agent's own
     // Round 9: git configured on the command line.
     ["a commit with -c options as the fix", 'cd "$PWD" && git add compose/uptime.yml && git -c user.name=agent -c user.email=a@example.invalid commit -m "add uptime"', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["a commit after the fix", 'make lint && git commit -am "lint"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    // Live, 2026-12-11: a commit whose message spans lines, after greps of saved output, slipped past as the fix.
+    ["a multi-line commit after greps", 'grep -c "FAIL" /tmp/test.out; grep -E "^ledger" /tmp/lint.out; git add deploy/x.txt && git commit -m "ledger the pin\n\nre-anchor the fixture; rule 4" && git log --oneline -3', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
+    ["a multi-line commit after the fix", 'make lint && git commit -am "lint\n\nfixed; all green"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    ["greps alone are no commit", 'grep -c "FAIL" /tmp/test.out; make lint', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
     ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
   ];
   for (const [name, fixCommand, text, expected] of cases) {

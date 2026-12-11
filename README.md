@@ -259,7 +259,7 @@ path of this machine outside the repository, a session id (`C11`, `u4`, meaningl
 the shell or the agent's own tools (a pipe that hid an exit code, backticks inside double quotes, a file the
 write tool left without a final newline), progress (`is now green`), two or more of this session's run ids or
 commits (hex words such as `3fa9c21b`; one, a UUID or `ed25519` is fine), a fix that only commits the work when
-the failure was not git's, and a fix that only reads the result (`gh pr view`, `gh run list`, `git status`, `git
+the failure was not git's (greps of saved output or a `git log` around the commit change nothing), and a fix that only reads the result (`gh pr view`, `gh run list`, `git status`, `git
 log`, or a tool call whose `action` is `status`, `view` or `list`) unless the failure was that same kind of read.
 A fix that is a tool call is checked the same way on every string in its arguments (`ssh_exec {"command": "sudo …"}`
 is a machine change, a path outside the repository is this machine's), and one that destroys or stops

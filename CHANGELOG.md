@@ -24,6 +24,9 @@ entries and log event types. Rendered state text, prompt wording and section lay
   the fix landed, but a later session cannot use it. A read that was itself the failure, such as a `gh pr view` asked
   for a field that no longer exists, can still cite a read as its fix. Of 114 real gotcha fixes on record, only those
   two were caught.
+- A fix that only commits the work is refused again when the commit message spans several lines, or when the commit
+  sits among greps of saved output or a `git log`. A multi-line message used to split into steps that were not git, so
+  such a fix got through (live: greps, then `git add && git commit -m "…⏎⏎…"`).
 
 ## [v1.7.4] - 2026-12-11
 
