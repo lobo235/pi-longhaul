@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 
 import { registerRememberTool } from "./remember-tool.ts";
+import { sentAsRule } from "./lessons.ts";
 import { assistantEntry, chain, compactionEntry, customEntry, fakeCtx, fakePi, toolResultEntry, userEntry } from "./test-support.ts";
 
 const now = () => new Date("2026-12-08T12:00:00.000Z");
@@ -1923,8 +1925,21 @@ test("a gotcha's fix must have something in common with the Lesson or its failur
     toolResultEntry("r2", "a2-t0", "bash", "probe ok", false),
     assistantEntry("a3", "fixing", [{ name: "bash", arguments: { command: "sed -i 's/\\t/    /g' inventory/cli.py" } }]),
     toolResultEntry("r3", "a3-t0", "bash", "", false),
+    // Live scrapstar L4 (2026-12-11): the only words a probe in another worktree shared with the failure were the home
+    // directory's, which every command of the session carries.
+    assistantEntry("a4", "linting the other worktree", [{ name: "bash", arguments: { command: `cd ${homedir()}/wt-inventory && ./lint.sh` } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "Error: tab indentation in inventory/cli.py line 12\n\nCommand exited with code 1", true),
+    assistantEntry("a5", "probing", [{ name: "bash", arguments: { command: `cd ${homedir()}/wt-balance && rg -n max_stacks balance.yaml` } }]),
+    toolResultEntry("r5", "a5-t0", "bash", "12: max_stacks: 3", false),
+    assistantEntry("a6", "linting by path", [{ name: "bash", arguments: { command: "/work/example/lint.sh" } }]),
+    toolResultEntry("r6", "a6-t0", "bash", "Error: tab indentation in inventory/cli.py line 12\n\nCommand exited with code 1", true),
+    assistantEntry("a7", "listing", [{ name: "bash", arguments: { command: "ls /work/example/build" } }]),
+    toolResultEntry("r7", "a7-t0", "bash", "out.txt", false),
   ]);
+  assert.ok(/[a-z0-9]{3}/i.test(homedir()), "the home-directory row below needs a home with a word in it");
   const cases: Array<[string, Record<string, unknown>, RegExp | "gotcha"]> = [
+    ["a listing that shares only the working directory with the failure", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C6", fix: "C7" }, /^not remembered: C7 .* has nothing in common/],
+    ["a probe that shares only the home directory with the failure", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C4", fix: "C5" }, /^not remembered: C5 .* has nothing in common/],
     ["an unrelated probe as the fix", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C1", fix: "C2" }, /^not remembered: C2 \(`timeout 240 python3 scripts\/attr_probe\.py.*`\) has nothing in common with the Lesson or its failure/],
     ["the right fix, in words that share none of its own", { text: "a lint failure here always means a stray tab; swap tabs for four spaces", evidence: "C1", fix: "C3" }, /^not remembered: C3 .* has nothing in common/],
     ["the right fix, named in the text", { text: "lint.sh only checks tab indentation; swap the tabs in inventory/cli.py for four spaces", evidence: "C1", fix: "C3" }, "gotcha"],
@@ -2080,4 +2095,37 @@ test("a gotcha's failure must be about the Lesson: an unrelated earlier failure 
   assert.match(refused, /Citable now as the failure: C2 \(exit 1\) `go run \.\/cmd\/check`/, refused);
   assert.match((await exec(tool, { kind: "dead-end", text, evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
   assert.equal(sent(emitted).length, 1);
+});
+
+test("a lift of a correction that also went out as a Lesson says the Lesson still stands for later sessions, and changes no Lesson (eval, 2026-12-10)", async () => {
+  const lift = { kind: "lift", target: "R1", quote: "forget the lock rule, plain npm is fine for it now" };
+  for (const asLesson of [true, false]) {
+    const branch = session();
+    const { tool, ctx, emitted, entries } = setup(ENABLED, branch);
+    assert.match((await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo", lesson: asLesson }, ctx)).content[0].text, /^remembered R1/);
+    branch.push(...entries.map((entry, index) => customEntry(`x${index}`, entry.customType, entry.data)));
+    const lifted = (await exec(tool, lift, ctx)).content[0].text;
+    assert.doesNotMatch(lifted, /^not remembered/, lifted);
+    if (asLesson) assert.match(lifted, /R1 also went out as a project Lesson this session: this lift withdraws it here only, and later sessions are still shown it\. Tell the user; in a later session lift it by its L<n> from the Memory brief\./, lifted);
+    else assert.doesNotMatch(lifted, /project Lesson/, lifted);
+    assert.equal(sent(emitted).length, asLesson ? 1 : 0);
+  }
+});
+
+test("Lesson records read back from the transcript are shape-checked: a malformed one never makes a lift or a Lesson call throw, and a quote with no words matches nothing (security.md T1)", async () => {
+  const lift = { kind: "lift", target: "R1", quote: "forget the lock rule, plain npm is fine for it now" };
+  const branch = session();
+  const { tool, ctx, entries } = setup(ENABLED, branch);
+  assert.match((await exec(tool, { kind: "correction", quote: "never regenerate that lock with plain npm in this repo" }, ctx)).content[0].text, /^remembered R1/);
+  branch.push(...entries.map((entry, index) => customEntry(`x${index}`, entry.customType, entry.data)));
+  for (const [index, data] of [{ action: "record", type: "rule", text: "a", evidence: "u2" }, { action: "record", type: "rule", text: "a", evidence: [null, 7] }, { action: "record", type: "rule", text: 5, evidence: [{ id: "u2", kind: "user", text: 9 }] }, null, "x"].entries()) {
+    branch.push(customEntry(`bad${index}`, "compaction-state.lesson", data));
+  }
+  const lifted = (await exec(tool, lift, ctx)).content[0].text;
+  assert.match(lifted, /^remembered R1 lifted by u3/, lifted);
+  assert.doesNotMatch(lifted, /project Lesson/, lifted);
+  assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
+  assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "anything" }] })], { ordinal: "u1", text: "🙂 !!" }), false);
+  assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "not now" }] })], { ordinal: "u1", text: "no" }), false, "a quote matches whole words only");
+  assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u7", kind: "user", text: "Never push to main." }] })], { ordinal: "u3", text: "never push to main" }), true, "a final period is not part of the last word");
 });

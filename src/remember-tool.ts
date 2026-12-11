@@ -13,10 +13,11 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { askKept, asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
+import { askKept, asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentAsRule, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
+import { liftTarget, project } from "./store/project.ts";
 import type { Proposal } from "./store/verify.ts";
 import { buildToolContext, messagesInContext } from "./tool-context.ts";
 import { formatRemember } from "./tool-text.ts";
@@ -125,7 +126,9 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
       const declined = !config.lessons.enabled || !marksLesson(params as LessonRequest) ? "" : notKept ?? "\nnot sent as a Lesson: only a correction or a dead end can be one.";
       // Seen in use (2026-12-10): a session kept the user's standing rules for itself only; the next one never saw them.
       const sessionOnly = config.lessons.enabled && kept?.kept !== false && outcome.ok && params.kind === "correction" && !marksLesson(params as LessonRequest) ? "\nKept for this session only. If this rule binds later sessions on this project too, send it again with `lesson: true`." : "";
-      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}${sessionOnly}`;
+      const lifted = config.lessons.enabled && outcome.ok && params.kind === "lift" ? liftTarget(project(context.log, config.caps).corrections, params.target!.trim()) : undefined;
+      const stillShown = lifted && sentAsRule(branch, lifted.quote) ? `\n${lifted.id} also went out as a project Lesson this session: this lift withdraws it here only, and later sessions are still shown it. Tell the user; in a later session lift it by its L<n> from the Memory brief.` : "";
+      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}${sessionOnly}${stillShown}`;
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
   });

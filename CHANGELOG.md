@@ -8,6 +8,23 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.2] - 2026-12-11
+
+### Fixed
+
+- **A lift of a correction that also went out as a Lesson says the Lesson still stands.** The keeper numbers a
+  Lesson after it is sent, so the session that made it cannot name its `L<n>`, and a lift of the correction (`R1`)
+  withdrew the rule in that session only: an evaluation saw the withdrawn rule shown as current in every later
+  session. The lift's reply now says so, tells the model to tell the user, and names the way to retire it from a
+  later session (lift its `L<n>` from the Memory brief). No Lesson is changed or sent.
+- **A malformed Lesson record in the transcript is skipped, never thrown on.** The Lesson records a session reads
+  back (for the per-session caps, a repeat, the quote's message, and the lift above) are shape-checked first; one
+  another writer or a hand edit malformed made the tool throw, after a lift had already been saved.
+- **A gotcha's fix must share more than this machine's paths with the Lesson.** The words of the home and working
+  directory no longer count as something a fix or a failure has in common with the Lesson: every command of a
+  session can carry them. A live gotcha went out with a probe from another worktree as its fix, because its only
+  words in common with the failure were the home directory's.
+
 ## [v1.7.1] - 2026-12-10
 
 ### Fixed

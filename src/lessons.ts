@@ -66,27 +66,56 @@ const writeOfAction = (action: unknown): LessonWrite => (action === "supersede" 
 export const lessonWriteOf = (params: LessonRequest): LessonWrite =>
   params.kind === "obsolete" || params.kind === "lift" || params.supersedes?.trim() ? "change" : "new";
 
+type Branch = ReadonlyArray<{ type: string; customType?: string; data?: unknown }>;
+const isEvidence = (item: unknown) => typeof item === "object" && item !== null && typeof (item as LessonEvidence).id === "string"
+  && typeof (item as LessonEvidence).kind === "string" && ["string", "undefined"].includes(typeof (item as LessonEvidence).text);
+/**
+ * The Lesson records on the branch that have the shape this extension writes: a transcript is read back, and one
+ * another writer or a hand edit malformed must be skipped, never thrown on (security.md T1).
+ */
+function lessonEntries(branch: Branch): Array<Partial<LessonBody>> {
+  return branch.flatMap((entry) => {
+    const data = entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? (entry.data as Partial<LessonBody> | null | undefined) : undefined;
+    const wellFormed = typeof data === "object" && data !== null && typeof data.action === "string"
+      && ["string", "undefined"].includes(typeof data.text) && ["string", "undefined"].includes(typeof data.supersedes)
+      && (data.evidence === undefined || (Array.isArray(data.evidence) && data.evidence.every(isEvidence)));
+    return wellFormed ? [data] : [];
+  });
+}
+
 /** Lesson writes of one kind already on the branch. */
-export function lessonsWritten(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, write: LessonWrite): number {
-  return branch.filter((entry) => entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE && writeOfAction((entry.data as { action?: unknown } | undefined)?.action) === write).length;
+export function lessonsWritten(branch: Branch, write: LessonWrite): number {
+  return lessonEntries(branch).filter((data) => writeOfAction(data.action) === write).length;
 }
 
 const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}./%-]+/gu, " ").trim();
 /** The newest user message a Lesson this session sent with `text` was quoted from, by its number. */
-export function sentFrom(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, text: string): number | undefined {
+export function sentFrom(branch: Branch, text: string): number | undefined {
   const mine = words(text);
-  const numbers = branch.flatMap((entry) => {
-    const data = entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? (entry.data as Partial<LessonBody>) : undefined;
-    return data?.text && words(data.text) === mine ? (data.evidence ?? []).filter((item) => item.kind === "user").map((item) => Number(item.id.slice(1))) : [];
+  const numbers = lessonEntries(branch).flatMap((data) => {
+    return data.text && words(data.text) === mine ? (data.evidence ?? []).filter((item) => item.kind === "user").map((item) => Number(item.id.slice(1))) : [];
   });
-  return numbers.length ? Math.max(...numbers) : undefined;
+  return numbers.length ? numbers.reduce((highest, number) => Math.max(highest, number)) : undefined; // no spread: a hand-edited record can hold any count
+}
+
+/**
+ * Whether a rule Lesson this session sent came from the user message `quote` is in: a lift of that correction then
+ * withdraws it in this session only. The keeper numbers a Lesson after it is sent, so this session cannot name its L<n>
+ * (eval, 2026-12-10: a lift of R1 left its Lesson injected as current in every later session).
+ */
+export function sentAsRule(branch: Branch, quote: { ordinal: string; text: string }): boolean {
+  // `words` keeps a dot inside a word (a version, a path); a sentence's final period is not part of its last word.
+  const bare = (text: string) => ` ${words(text).replace(/\.+(?= |$)/g, "")} `;
+  const mine = bare(quote.text);
+  return lessonEntries(branch).some((data) => data.action === "record" && data.type === "rule"
+    && (data.evidence ?? []).some((item) => item.kind === "user" && (item.id === quote.ordinal || (mine.trim() !== "" && bare(item.text ?? "").includes(mine)))));
 }
 
 /** The text of a Lesson this session already sent that holds every word of `body`'s, or undefined. */
-export function repeatOf(branch: ReadonlyArray<{ type: string; customType?: string; data?: unknown }>, body: LessonBody): string | undefined {
+export function repeatOf(branch: Branch, body: LessonBody): string | undefined {
   if (body.action === "obsolete" || !body.text) return undefined;
   const mine = words(body.text);
-  const sentHere = branch.flatMap((entry) => (entry.type === "custom" && entry.customType === LESSON_ENTRY_TYPE ? [entry.data as Partial<LessonBody>] : []));
+  const sentHere = lessonEntries(branch);
   // A change names an L<n> this session cannot map to what it sent, so it may have retired anything sent before it.
   const lastChange = sentHere.map((earlier) => earlier.action !== "record").lastIndexOf(true);
   // The change itself was not followed by one: it is compared too (the same supersede sent twice).
@@ -162,7 +191,7 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
     if (redacted) return fail(`${redacted[0].id} (${redacted[1]}) ${CREDENTIAL_REFUSAL}`);
     const problem = gotchaProblem(text, evidence, fix, context, cwd);
     if (problem) return fail(problem);
-    const off = unrelated(text, evidence, fix);
+    const off = unrelated(text, evidence, fix, cwd);
     if (off) return fail(`${off.text}${citable(context, off.cite, checks.carries)}`);
     return { ok: true, value: { action, type, text, evidence: [evidence], fix: { id: fix.id, text: fix.text }, supersedes } };
   }
