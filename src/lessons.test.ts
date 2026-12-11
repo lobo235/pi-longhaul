@@ -2112,4 +2112,5 @@ test("Lesson records read back from the transcript are shape-checked: a malforme
   assert.doesNotMatch(lifted, /project Lesson/, lifted);
   assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
   assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "anything" }] })], { ordinal: "u1", text: "🙂 !!" }), false);
+  assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "not now" }] })], { ordinal: "u1", text: "no" }), false, "a quote matches whole words only");
 });

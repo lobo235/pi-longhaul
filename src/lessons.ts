@@ -106,7 +106,7 @@ export function sentFrom(branch: Branch, text: string): number | undefined {
 export function sentAsRule(branch: Branch, quote: { ordinal: string; text: string }): boolean {
   const mine = words(quote.text);
   return lessonEntries(branch).some((data) => data.action === "record" && data.type === "rule"
-    && (data.evidence ?? []).some((item) => item.kind === "user" && (item.id === quote.ordinal || (mine !== "" && words(item.text ?? "").includes(mine)))));
+    && (data.evidence ?? []).some((item) => item.kind === "user" && (item.id === quote.ordinal || (mine !== "" && ` ${words(item.text ?? "")} `.includes(` ${mine} `)))));
 }
 
 /** The text of a Lesson this session already sent that holds every word of `body`'s, or undefined. */
