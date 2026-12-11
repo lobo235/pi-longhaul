@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.4] - 2026-12-11
+
 ### Added
 - The infographic's source, `.github/assets/infographic.html`, and `scripts/render-infographic.sh`, which renders it.
   The release checklist now says to regenerate the image in the change that moves a number or a story point on it.
