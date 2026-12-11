@@ -288,8 +288,10 @@ test("supersedes on a kind that makes no Lesson says it was not sent, so the mod
 });
 
 // Seen in use (2026-12-10): a session spent its Lessons on cleanup -- retiring a wrong one, recording its replacement --
-// and the cap then refused the rule that mattered. New Lessons and changes to existing ones count apart.
-test("lessons.perSession caps new Lessons and changes to Lessons separately, counted from the branch so a resumed session keeps its count", async () => {
+// and the cap then refused the rule that mattered. New Lessons and changes to existing ones count apart. And over the
+// cap the correction or dead end is still kept for the session (2026-12-11: a refused one was told "do not retry", so
+// the user's rule was in no state at all).
+test("lessons.perSession caps new Lessons and changes to Lessons separately, counted from the branch so a resumed session keeps its count; over it the item is kept for the session", async () => {
   const fake = fakePi({ exec: gitOnMain });
   keepsAll(fake.pi);
   registerRememberTool(fake.pi, { readConfig: () => '{"lessons":{"enabled":true,"perSession":2}}', now });
@@ -298,12 +300,14 @@ test("lessons.perSession caps new Lessons and changes to Lessons separately, cou
   const after = (...actions: string[]) => fakeCtx({ branch: chain([...session(), ...lessons(...actions)]), cwd: "/work/example" }).ctx;
   const newRule = { kind: "correction", quote: "never regenerate that lock with plain npm", lesson: true };
   const retire = { kind: "obsolete", target: "L3", evidence: "C2" };
-  assert.equal((await exec(tool, newRule, after("record", "record"))).content[0].text, "not remembered: this session has written its 2 new Lessons; do not retry.");
-  assert.equal(sent(fake.emitted).length + fake.entries.length, 0);
+  assert.match((await exec(tool, newRule, after("record", "record"))).content[0].text, /^remembered R\d+ [^]*\nnot sent as a Lesson: this session has written its 2 new Lessons\. Kept for this session only\.$/);
+  assert.equal(sent(fake.emitted).length, 0);
+  assert.equal(fake.entries.length, 1, "the correction is in the session state");
   assert.equal((await exec(tool, retire, after("record", "record"))).content[0].text, "Lesson sent: obsolete L3 (1 of 2 changes this session).");
   assert.equal((await exec(tool, { ...retire, target: "L4" }, after("obsolete", "supersede"))).content[0].text, "not remembered: this session has changed 2 Lessons; do not retry.");
   assert.match((await exec(tool, newRule, after("obsolete", "supersede"))).content[0].text, /\nLesson sent: rule \(1 of 2 new this session\)\.$/);
-  assert.match((await exec(tool, { ...newRule, supersedes: "L4" }, after("supersede", "obsolete"))).content[0].text, /^not remembered: this session has changed 2 Lessons/);
+  assert.match((await exec(tool, { ...newRule, supersedes: "L4" }, after("supersede", "obsolete"))).content[0].text, /\nnot sent as a Lesson: this session has changed 2 Lessons\. Kept for this session only\.$/);
+  assert.equal((await exec(tool, { kind: "lift", target: "L4" }, after("supersede", "obsolete"))).content[0].text, "not remembered: this session has changed 2 Lessons; do not retry.");
 });
 
 test("a Lesson outlives the session, so one whose text or evidence carries a credential is refused whole, never sent (security.md T3)", async () => {
