@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.2] - 2026-12-11
+
 ### Fixed
 
 - **A lift of a correction that also went out as a Lesson says the Lesson still stands.** The keeper numbers a
