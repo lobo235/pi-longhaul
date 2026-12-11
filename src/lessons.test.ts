@@ -143,7 +143,7 @@ test("the first four Lessons replayed: a decision is never a Lesson, a gotcha ne
     ["a status report, as a decision on the user's words", { kind: "decision", text: "Ran the eight arms and merged the pull request as asked", evidence: "u1" }, "remembered only"],
     ["a silent failure: the arms file lacked its last newline, and the run that skipped an arm exited 0", { kind: "dead-end", text: "a while-read loop skips a last line with no trailing newline; end generated files with one", evidence: "C1", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
     ["a failure the browser tool reported, fixed by a second browser call", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C5" }, { type: "gotcha" }],
-    ["the same failure with the check that followed it as its fix", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C4" }, /^not remembered: C4 \(`git log --oneline -1 origin\/main`\) has nothing in common/],
+    ["the same failure with the check that followed it as its fix", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C4" }, /^not remembered: C4 only reads the result \(`git log --oneline -1 origin\/main`\)/],
   ];
   for (const [name, params, expected] of cases) {
     const { tool, emitted, entries, ctx } = setup(ENABLED, firstLessons());
@@ -840,6 +840,37 @@ test("a gotcha whose fix only records the work, or that is about the agent's own
   for (const [name, fixCommand, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession(fixCommand));
     const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    if (expected) assert.match(result.content[0].text, expected, name);
+    assert.equal(sent(emitted).length, expected ? 0 : 1, `${name}: ${result.content[0].text}`);
+  }
+});
+
+// Live, 2026-12-11, three times: a status read cited as the fix. It shows the result and got past nothing.
+function readSession(fail: { name: string; arguments: Record<string, unknown> }, fix: { name: string; arguments: Record<string, unknown> }) {
+  return chain([
+    userEntry("m1", "update the pull request body"),
+    assistantEntry("a1", "edit", [fail]),
+    toolResultEntry("r1", "a1-t0", fail.name, "GraphQL: Projects (classic) is being deprecated (repository.pullRequest.projectCards)\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "again", [fix]),
+    toolResultEntry("r2", "a2-t0", fix.name, "ok", false),
+  ]);
+}
+test("a gotcha whose fix only reads the result (a pr view, git status, a status call) is refused; a read that was the failure is not (table)", async () => {
+  const READS = /^not remembered: C2 only reads the result/;
+  type Call = { name: string; arguments: Record<string, unknown> };
+  const bash = (command: string): Call => ({ name: "bash", arguments: { command } });
+  const edit = bash("timeout 120 gh pr edit 2 --body-file body.md");
+  const text = "`gh pr edit` fails with exit 1 here because GitHub's Projects (classic) is deprecated; `gh api repos/OWNER/REPO/pulls/N -X PATCH --input body.json` applies the edit instead.";
+  const cases: Array<[string, Call, Call, string, RegExp | undefined]> = [
+    ["a pr view, a pipe inside its quotes", edit, bash(`timeout 60 gh pr view 2 --json title,commits --jq '{title,n:(.commits|length)}' 2>&1; echo "=== body updated? ===" && timeout 60 gh pr view 2 --json body --jq .body | head -3`), text, READS],
+    ["git status", edit, bash("git status --short && git log --oneline -3"), text, READS],
+    ["the change, then a read", edit, bash("gh api repos/OWNER/REPO/pulls/2 -X PATCH --input body.json && gh pr view 2 --json body"), text, undefined],
+    ["the failure was the read", bash("gh pr view 2 --json projectCards"), bash("gh pr view 2 --json title,body"), "`gh pr view --json projectCards` fails with exit 1 here because GitHub's Projects (classic) is deprecated; ask `gh pr view` for other fields instead.", undefined],
+    ["a status call", { name: "subagent", arguments: { action: "launch", agent: "worker" } }, { name: "subagent", arguments: { action: "status", id: "run-1" } }, "A subagent launch fails with a 403 on the fast lane model; launch a fresh subagent child with the model named instead of a resume.", READS],
+  ];
+  for (const [name, fail, fix, lessonText, expected] of cases) {
+    const { tool, ctx, emitted } = setup(ENABLED, readSession(fail, fix));
+    const result = await exec(tool, { kind: "dead-end", text: lessonText, evidence: "C1", fix: "C2", lesson: true }, ctx);
     if (expected) assert.match(result.content[0].text, expected, name);
     assert.equal(sent(emitted).length, expected ? 0 : 1, `${name}: ${result.content[0].text}`);
   }

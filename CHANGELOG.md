@@ -18,6 +18,12 @@ entries and log event types. Rendered state text, prompt wording and section lay
   a fact names still passes; none of the 72 labelled gotchas is refused.
 - A Lesson's text that carries a credential is refused as one before any check that quotes the text, so a hex key is
   never echoed back to the model as a run id.
+- A gotcha whose fix only reads the result is refused: `gh pr view`, `gh run list`, `git status` or `git log`, or a tool
+  call whose `action` is `status`, `view` or `list`. A refusal names the command and asks for the one that got past the
+  failure. Seen three times in live sessions on one night: a status check is the last call that worked, and it shows
+  the fix landed, but a later session cannot use it. A read that was itself the failure, such as a `gh pr view` asked
+  for a field that no longer exists, can still cite a read as its fix. Of 114 real gotcha fixes on record, only those
+  two were caught.
 
 ## [v1.7.4] - 2026-12-11
 

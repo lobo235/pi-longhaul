@@ -90,6 +90,28 @@ function verbField(value: unknown, depth = 0): string | undefined {
   return undefined;
 }
 
+// Live, 2026-12-11, three times: a status read cited as the fix (`gh pr view`, a subagent status call). It shows the
+// result and got past nothing. Narrow on purpose: none of 114 real gotcha fixes on record matched but those.
+const STATUS_READ = /^(?:timeout\s+\S+\s+)?(?:gh\s+(?:pr|run|issue|release|workflow)\s+(?:view|list|status|checks)|git\s+(?:-C\s+\S+\s+)*(?:status|log|show))\b/;
+const READ_VERBS = new Set(["status", "view", "list"]);
+/** Whether a run only reads status: each step such a read (quoted text, echo, head and tail aside), or a status call. */
+function readsOnly(item: LessonEvidence, context: ToolContext): boolean {
+  const command = item.kind === "error" ? context.ledger.errors.find((record) => record.id === item.id)?.sourceCommand : item.text;
+  if (!command) return false;
+  const record = context.ledger.commands.find((candidate) => (item.kind === "command" ? candidate.id === item.id : candidate.command === command));
+  if (record?.tool) {
+    if (/(?:^|_)status$/.test(command.split(/\s/, 1)[0])) return true;
+    try {
+      const args: unknown = JSON.parse(command.slice(command.indexOf("{")));
+      return typeof args === "object" && args !== null && Object.entries(args).some(([key, value]) => VERB_FIELDS.has(key) && typeof value === "string" && READ_VERBS.has(value.toLowerCase()));
+    } catch {
+      return false; // a record cut to fit is no JSON
+    }
+  }
+  const steps = command.replace(/'[^']*'|"[^"]*"/g, "''").split(/&&|\|\||[;\n|]/).map((part) => part.trim()).filter((part) => part && !/^(?:echo|printf|head|tail|true|cd)\b/.test(part));
+  return steps.length > 0 && steps.every((step) => STATUS_READ.test(step));
+}
+
 /** A fix that is a tool call: the strings in its arguments, and the part of its name that destroys something, if any (SEC-002). */
 function toolCallOf(fix: LessonEvidence, context: ToolContext): { strings: string[]; destroys?: string } | undefined {
   if (!context.ledger.commands.some((record) => record.id === fix.id && record.tool)) return undefined;
@@ -146,6 +168,7 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
   const recordsOnly = fix.text.split(/&&|\|\||[;\n]/).map((part) => part.trim()).filter(Boolean).every((part) => /^(?:cd\s|git\s+(?:-[Cc]\s+\S+\s+)*(?:add|commit)\b)/.test(part));
   if (recordsOnly && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
+  if (readsOnly(fix, context) && !readsOnly(failure, context)) return `${fix.id} only reads the result (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
   const ids = [...new Set(text.replace(UUID, " ").match(TASK_ID) ?? [])];
   if (ids.length >= 2) return `a Lesson is read by later sessions on other work, where this session's runs and commits (${ids.slice(0, 4).join(", ")}) mean nothing: say the gotcha without them, or no Lesson.`;
