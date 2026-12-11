@@ -104,9 +104,11 @@ export function sentFrom(branch: Branch, text: string): number | undefined {
  * (eval, 2026-12-10: a lift of R1 left its Lesson injected as current in every later session).
  */
 export function sentAsRule(branch: Branch, quote: { ordinal: string; text: string }): boolean {
-  const mine = words(quote.text);
+  // `words` keeps a dot inside a word (a version, a path); a sentence's final period is not part of its last word.
+  const bare = (text: string) => ` ${words(text).replace(/\.+(?= |$)/g, "")} `;
+  const mine = bare(quote.text);
   return lessonEntries(branch).some((data) => data.action === "record" && data.type === "rule"
-    && (data.evidence ?? []).some((item) => item.kind === "user" && (item.id === quote.ordinal || (mine !== "" && ` ${words(item.text ?? "")} `.includes(` ${mine} `)))));
+    && (data.evidence ?? []).some((item) => item.kind === "user" && (item.id === quote.ordinal || (mine.trim() !== "" && bare(item.text ?? "").includes(mine)))));
 }
 
 /** The text of a Lesson this session already sent that holds every word of `body`'s, or undefined. */

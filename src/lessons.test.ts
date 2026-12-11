@@ -1931,8 +1931,14 @@ test("a gotcha's fix must have something in common with the Lesson or its failur
     toolResultEntry("r4", "a4-t0", "bash", "Error: tab indentation in inventory/cli.py line 12\n\nCommand exited with code 1", true),
     assistantEntry("a5", "probing", [{ name: "bash", arguments: { command: `cd ${homedir()}/wt-balance && rg -n max_stacks balance.yaml` } }]),
     toolResultEntry("r5", "a5-t0", "bash", "12: max_stacks: 3", false),
+    assistantEntry("a6", "linting by path", [{ name: "bash", arguments: { command: "/work/example/lint.sh" } }]),
+    toolResultEntry("r6", "a6-t0", "bash", "Error: tab indentation in inventory/cli.py line 12\n\nCommand exited with code 1", true),
+    assistantEntry("a7", "listing", [{ name: "bash", arguments: { command: "ls /work/example/build" } }]),
+    toolResultEntry("r7", "a7-t0", "bash", "out.txt", false),
   ]);
+  assert.ok(/[a-z0-9]{3}/i.test(homedir()), "the home-directory row below needs a home with a word in it");
   const cases: Array<[string, Record<string, unknown>, RegExp | "gotcha"]> = [
+    ["a listing that shares only the working directory with the failure", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C6", fix: "C7" }, /^not remembered: C7 .* has nothing in common/],
     ["a probe that shares only the home directory with the failure", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C4", fix: "C5" }, /^not remembered: C5 .* has nothing in common/],
     ["an unrelated probe as the fix", { text: "lint.sh only checks tab indentation, so a lint failure means a stray tab; replace tabs with spaces", evidence: "C1", fix: "C2" }, /^not remembered: C2 \(`timeout 240 python3 scripts\/attr_probe\.py.*`\) has nothing in common with the Lesson or its failure/],
     ["the right fix, in words that share none of its own", { text: "a lint failure here always means a stray tab; swap tabs for four spaces", evidence: "C1", fix: "C3" }, /^not remembered: C3 .* has nothing in common/],
@@ -2121,4 +2127,5 @@ test("Lesson records read back from the transcript are shape-checked: a malforme
   assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text, /Lesson sent: gotcha/);
   assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "anything" }] })], { ordinal: "u1", text: "🙂 !!" }), false);
   assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u9", kind: "user", text: "not now" }] })], { ordinal: "u1", text: "no" }), false, "a quote matches whole words only");
+  assert.equal(sentAsRule([customEntry("r", "compaction-state.lesson", { action: "record", type: "rule", text: "x", evidence: [{ id: "u7", kind: "user", text: "Never push to main." }] })], { ordinal: "u3", text: "never push to main" }), true, "a final period is not part of the last word");
 });
