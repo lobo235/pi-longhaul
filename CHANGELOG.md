@@ -8,6 +8,33 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.5] - 2026-12-11
+
+### Fixed
+- A gotcha Lesson that carries this session's runs and commits is refused, with the ids named, so the agent writes
+  it without them. Seen twice in use: "Hit on run 3fa9c21b, recovered as run 7d0e44a1" and "Committed 5c8e1f02d,
+  relaunched as a91b7c3e0", ids that mean nothing to a later session on other work. It takes two hex words of 8 or more
+  characters, each with a letter and a digit, so a lone commit, a digest, one UUID or a key type such as `ed25519` that
+  a fact names still passes; none of the 72 labelled gotchas is refused.
+- A Lesson's text that carries a credential is refused as one before any check that quotes the text, so a hex key is
+  never echoed back to the model as a run id.
+- A gotcha whose fix only reads the result is refused: `gh pr view`, `gh run list`, `git status` or `git log`, or a tool
+  call whose `action` is `status`, `view` or `list`. A refusal names the command and asks for the one that got past the
+  failure. Seen three times in live sessions on one night: a status check is the last call that worked, and it shows
+  the fix landed, but a later session cannot use it. A read that was itself the failure, such as a `gh pr view` asked
+  for a field that no longer exists, can still cite a read as its fix. Of 114 real gotcha fixes on record, only those
+  two were caught.
+- A fix that only commits the work is refused again when the commit message spans several lines, or when the commit
+  sits among greps of saved output or a `git log`. A multi-line message used to split into steps that were not git, so
+  such a fix got through (live: greps, then `git add && git commit -m "…⏎⏎…"`). A commit piped into `tee` and a fix of
+  nothing but `cd` are refused too. Of the same 114 real gotcha fixes, 8 cite a commit alone; each is now refused.
+- A status read through a proxy (`infra_tools nomad_job_status {…}`, or a proxy's `tool` argument) counts as a read.
+  The runs a refusal offers as the fix leave out any it would refuse, a status read or a commit alone, so the model is
+  not handed an id that fails the next check (live: a refusal offered a job status read and a `git add`).
+- A refusal that explains a piped run's exit 0 now also says that a run whose output only showed an unwanted result
+  failed nothing, so no gotcha can carry it. Live: an image model's measured renders were too narrow, and the hint alone
+  said to re-run the command without its pipe, which would exit 0 again.
+
 ## [v1.7.4] - 2026-12-11
 
 ### Added

@@ -143,7 +143,7 @@ test("the first four Lessons replayed: a decision is never a Lesson, a gotcha ne
     ["a status report, as a decision on the user's words", { kind: "decision", text: "Ran the eight arms and merged the pull request as asked", evidence: "u1" }, "remembered only"],
     ["a silent failure: the arms file lacked its last newline, and the run that skipped an arm exited 0", { kind: "dead-end", text: "a while-read loop skips a last line with no trailing newline; end generated files with one", evidence: "C1", fix: "C2" }, /a gotcha Lesson needs `evidence`: the failure/],
     ["a failure the browser tool reported, fixed by a second browser call", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C5" }, { type: "gotcha" }],
-    ["the same failure with the check that followed it as its fix", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C4" }, /^not remembered: C4 \(`git log --oneline -1 origin\/main`\) has nothing in common/],
+    ["the same failure with the check that followed it as its fix", { kind: "dead-end", text: "a plain click does not submit this merge form; dispatch a bubbling click event instead", evidence: "E1", fix: "C4" }, /^not remembered: C4 only reads the result \(`git log --oneline -1 origin\/main`\)/],
   ];
   for (const [name, params, expected] of cases) {
     const { tool, emitted, entries, ctx } = setup(ENABLED, firstLessons());
@@ -498,7 +498,7 @@ test("a gotcha citing a command that exited 0 or an id the session never issued 
     toolResultEntry("r2", "a2-t0", "bash", "ok", false),
   ]);
   const cases: Array<[string, string, string]> = [
-    ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run."],
+    ["a piped command", "C1", "not remembered: C1 exited 0, so it shows no failure: a pipe returns the exit code of its last command, which hides one. Re-run the failing command without the pipe and cite that run; if nothing failed (its output only showed a result you did not want), no gotcha can carry it."],
     ["an id never issued", "E3", "not remembered: E3 is not in this session's record (`longhaul_recall` also lists runs compaction retired, which a Lesson cannot cite); a gotcha Lesson needs `evidence`: the failure, an E<n>, or a C<n> that failed (a non-zero exit, a tool call that errored)."],
   ];
   for (const [name, evidence, expected] of cases) {
@@ -620,6 +620,7 @@ test("a rule sent before a later change to some Lesson can be sent again: the ch
 test("a gotcha about a slip with the shell itself, or one that reports how the work went, is refused (table)", async () => {
   const SLIP = "not remembered: a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
   const PROGRESS = "not remembered: a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
+  const TASK_IDS = (ids: string) => `not remembered: a Lesson is read by later sessions on other work, where this session's runs and commits (${ids}) mean nothing: say the gotcha without them, or no Lesson.`;
   const cases: Array<[string, string, string | undefined]> = [
     ["a pipe into tail", "Piping make test into tail/grep masks its exit code, so a failing run still chains into git commit; check it unpiped.", SLIP],
     ["tail's status", "make lint looks green through `| tail` because the pipeline exits with tail's status; run it unpiped.", SLIP],
@@ -633,6 +634,14 @@ test("a gotcha about a slip with the shell itself, or one that reports how the w
     ["drifted as a fact", "`make lint` fails when gen/api.go has drifted from api.yaml; `go run` staticcheck at the pinned version.", undefined],
     ["a tilde for about", "`make lint` takes ~10 min with staticcheck; `go run` it at the pinned version.", undefined],
     ["an id in a code span", "`make lint` flags every `as u1` cast; `go run` staticcheck at the pinned version.", undefined],
+    // Seen in use (2026-12-09, 2026-12-11): the run ids and commits of the night's work, in the gotcha.
+    ["run ids", "make lint fails on the generated client; regenerate it first. Hit on run 3fa9c21b, recovered as run 7d0e44a1.", TASK_IDS("3fa9c21b, 7d0e44a1")],
+    ["a commit and a run", "make lint fails on the generated client; regenerate it first. Committed 5c8e1f02d, relaunched as a91b7c3e0.", TASK_IDS("5c8e1f02d, a91b7c3e0")],
+    ["one commit named", "make lint fails on any tree after commit 5c8e1f02d renamed the client; `go run` staticcheck at the pinned version.", undefined],
+    ["digits only", "make lint fails on port 284229928's config; `go run` staticcheck at the pinned version.", undefined],
+    // Security review of v1.7.5 (SEC-002): one UUID is two hex runs, and a key type sits beside a commit; each is one fact.
+    ["one UUID", "make lint fails on fixture 3fa85f64-5717-4562-b3fc-2c963f66afa6; `go run` staticcheck at the pinned version.", undefined],
+    ["a key type and a commit", "make lint rejects the ed25519 test key added in 5c8e1f02d; `go run` staticcheck at the pinned version.", undefined],
   ];
   for (const [name, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession("go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./..."));
@@ -826,11 +835,54 @@ test("a gotcha whose fix only records the work, or that is about the agent's own
     // Round 9: git configured on the command line.
     ["a commit with -c options as the fix", 'cd "$PWD" && git add compose/uptime.yml && git -c user.name=agent -c user.email=a@example.invalid commit -m "add uptime"', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["a commit after the fix", 'make lint && git commit -am "lint"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    // Live, 2026-12-11: a commit whose message spans lines, after greps of saved output, slipped past as the fix.
+    ["a multi-line commit after greps", 'grep -c "FAIL" /tmp/test.out; grep -E "^ledger" /tmp/lint.out; git add deploy/x.txt && git commit -m "ledger the pin\n\nre-anchor the fixture; rule 4" && git log --oneline -3', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
+    ["a multi-line commit after the fix", 'make lint && git commit -am "lint\n\nfixed; all green"', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    ["greps alone are no commit", 'grep -c "FAIL" /tmp/test.out; make lint', "make lint fails on a file without a final newline; add one and lint passes.", undefined],
+    // Review of v1.7.5: a commit piped into tee, and a bare cd, still only record (or do) nothing.
+    ["a commit piped into tee", 'git add . && git commit -m wip | tee commit.log', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
+    ["a bare cd", "cd sub; cd ..", "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
   ];
   for (const [name, fixCommand, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession(fixCommand));
     const result = await exec(tool, { kind: "dead-end", text, evidence: "C1", fix: "C2", lesson: true }, ctx);
+    if (expected) assert.match(result.content[0].text, expected, name);
+    assert.equal(sent(emitted).length, expected ? 0 : 1, `${name}: ${result.content[0].text}`);
+  }
+});
+
+// Live, 2026-12-11, three times: a status read cited as the fix. It shows the result and got past nothing.
+function readSession(fail: { name: string; arguments: Record<string, unknown> }, fix: { name: string; arguments: Record<string, unknown> }) {
+  return chain([
+    userEntry("m1", "update the pull request body"),
+    assistantEntry("a1", "edit", [fail]),
+    toolResultEntry("r1", "a1-t0", fail.name, "GraphQL: Projects (classic) is being deprecated (repository.pullRequest.projectCards)\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "again", [fix]),
+    toolResultEntry("r2", "a2-t0", fix.name, "ok", false),
+  ]);
+}
+test("a gotcha whose fix only reads the result (a pr view, git status, a status call) is refused; a read that was the failure is not (table)", async () => {
+  const READS = /^not remembered: C2 only reads the result/;
+  type Call = { name: string; arguments: Record<string, unknown> };
+  const bash = (command: string): Call => ({ name: "bash", arguments: { command } });
+  const edit = bash("timeout 120 gh pr edit 2 --body-file body.md");
+  const text = "`gh pr edit` fails with exit 1 here because GitHub's Projects (classic) is deprecated; `gh api repos/OWNER/REPO/pulls/N -X PATCH --input body.json` applies the edit instead.";
+  const cases: Array<[string, Call, Call, string, RegExp | undefined]> = [
+    ["a pr view, a pipe inside its quotes", edit, bash(`timeout 60 gh pr view 2 --json title,commits --jq '{title,n:(.commits|length)}' 2>&1; echo "=== body updated? ===" && timeout 60 gh pr view 2 --json body --jq .body | head -3`), text, READS],
+    ["git status", edit, bash("git status --short && git log --oneline -3"), text, READS],
+    ["the change, then a read", edit, bash("gh api repos/OWNER/REPO/pulls/2 -X PATCH --input body.json && gh pr view 2 --json body"), text, undefined],
+    ["the failure was the read", bash("gh pr view 2 --json projectCards"), bash("gh pr view 2 --json title,body"), "`gh pr view --json projectCards` fails with exit 1 here because GitHub's Projects (classic) is deprecated; ask `gh pr view` for other fields instead.", undefined],
+    // Security review of v1.7.5: a read written into a file restores it, and that is a fix.
+    ["a restore through git show", bash("make lint"), bash("git show HEAD:src/gen.ts > src/gen.ts 2>/dev/null && make lint"), "make lint fails on src/gen.ts after a stray rewrite; restore src/gen.ts from HEAD with git show and lint passes.", undefined],
+    ["a restore through git show alone", bash("make lint"), bash("git show HEAD:src/gen.ts > src/gen.ts"), "make lint fails on src/gen.ts after a stray rewrite; restore src/gen.ts from HEAD with git show and lint passes.", undefined],
+    // Live, 2026-12-11: a job status read through a proxy was offered, and would have been taken, as the fix.
+    ["a status read through a proxy", bash("./scripts/deploy.sh web"), { name: "infra_tools", arguments: { operation: "call", tool: "nomad_job_status", arguments: '{"job_id":"web"}' } }, "./scripts/deploy.sh fails until the web job's port is declared; declare it and the deploy passes.", READS],
+    ["a status call", { name: "subagent", arguments: { action: "launch", agent: "worker" } }, { name: "subagent", arguments: { action: "status", id: "run-1" } }, "A subagent launch fails with a 403 on the fast lane model; launch a fresh subagent child with the model named instead of a resume.", READS],
+  ];
+  for (const [name, fail, fix, lessonText, expected] of cases) {
+    const { tool, ctx, emitted } = setup(ENABLED, readSession(fail, fix));
+    const result = await exec(tool, { kind: "dead-end", text: lessonText, evidence: "C1", fix: "C2", lesson: true }, ctx);
     if (expected) assert.match(result.content[0].text, expected, name);
     assert.equal(sent(emitted).length, expected ? 0 : 1, `${name}: ${result.content[0].text}`);
   }
@@ -2005,6 +2057,24 @@ test("a tool call that worked, cited as a gotcha's failure, is refused without a
   assert.deepEqual(sent(emitted), []);
 });
 
+test("the fixes a refusal offers leave out runs the checks would refuse: a status read, a commit (live, 2026-12-11)", async () => {
+  const entries = chain([
+    userEntry("m1", "install the dependencies"),
+    assistantEntry("a1", "installing", [{ name: "bash", arguments: { command: "npm ci" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "with the flag", [{ name: "bash", arguments: { command: "npm ci --legacy-peer-deps" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "added 120 packages", false),
+    assistantEntry("a3", "recording", [{ name: "bash", arguments: { command: 'git add -A && git commit -m "deps\n\nwith the flag"' } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "[main 1a2b3c4] deps", false),
+    assistantEntry("a4", "checking", [{ name: "bash", arguments: { command: "git status --short" } }]),
+    toolResultEntry("r4", "a4-t0", "bash", "", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, entries);
+  const text = (await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "npm ci with the flag", lesson: true }, ctx)).content[0].text;
+  assert.match(text, /Citable now as the fix: C2 \(exit 0\) `npm ci --legacy-peer-deps`\.$/, text);
+  assert.deepEqual(sent(emitted), []);
+});
+
 test("a refused gotcha says why each id fails and names the ids it can cite now, so the model need not guess (live, 2026-12-10: eight tries)", async () => {
   const { tool, ctx, emitted } = setup();
   const text = "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps";
@@ -2079,6 +2149,24 @@ test("a fix that carries a span credential is refused as one before any check th
   const result = (await exec(tool, { kind: "dead-end", text: "an unrelated note about caching", evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text;
   assert.match(result, /^not remembered: C3 \(the fix\) carries a credential/, result);
   assert.doesNotMatch(result, /Summer2024x/);
+  assert.deepEqual(sent(emitted), []);
+});
+
+test("a text that carries a hex span credential is refused as one, never quoted back as a run id (review of v1.7.5, SEC-001)", async () => {
+  const branch = chain([
+    userEntry("m1", "seed the db"),
+    assistantEntry("a1", "read it", [{ name: "bash", arguments: { command: "cat deploy/app.env" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "DB_PASSWORD=3e9fa07c1b44", false),
+    assistantEntry("a2", "test", [{ name: "bash", arguments: { command: "npm test" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "1 failing: no database password\n\nCommand exited with code 1", true),
+    assistantEntry("a3", "again", [{ name: "bash", arguments: { command: "set -a && . deploy/app.env && npm test" } }]),
+    toolResultEntry("r3", "a3-t0", "bash", "12 passing", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, branch);
+  const text = "npm test fails with no database password until DB_PASSWORD=3e9fa07c1b44 is exported, as since 5c8e1f02d.";
+  const result = (await exec(tool, { kind: "dead-end", text, evidence: "C2", fix: "C3", lesson: true }, ctx)).content[0].text;
+  assert.match(result, /^not remembered: the Lesson's text carries a credential/, result);
+  assert.doesNotMatch(result, /3e9fa07c1b44/);
   assert.deepEqual(sent(emitted), []);
 });
 
