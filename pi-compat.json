@@ -171,6 +171,14 @@
         "npm test on the vendored pi (the version gate skipped): typecheck, unit suite, load smoke and the extension-API contract checks",
         "npm run smoke: one real compaction by that pi in a fresh agent dir, against a fake model; the diff was accepted"
       ]
+    },
+    {
+      "pi": "1.10.0",
+      "date": "2026-12-12",
+      "how": [
+        "npm test on the vendored pi (the version gate skipped): typecheck, unit suite, load smoke and the extension-API contract checks",
+        "npm run smoke: one real compaction by that pi in a fresh agent dir, against a fake model; the diff was accepted"
+      ]
     }
   ]
 }
