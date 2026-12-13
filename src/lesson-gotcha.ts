@@ -60,6 +60,10 @@ const commandsIn = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match
 // Narrow on purpose, each a shape seen more than once (2026-12-10); a small local model tried in their place rejected a
 // fifth of the good gotchas (evaluated 2026-12-10).
 const SHELL_SLIP = /\bpip(?:e|es|ed|ing)\b[^.;]{0,60}\b(?:tail|head|grep|tee)\b|\b(?:tail|head)'s (?:exit )?status\b|\bbackticks?\b[^.;]{0,80}\b(?:double quotes|command[- ]substitut)|\bcommand[- ]substitut\w*[^.;]{0,40}\bbackticks?\b/i;
+// A gotcha whose subject is how the agent runs or watches its own work, not the repository (live, three in one session,
+// 2026-12-13: "A background watch…", "A CI watch…", "A bg task…"). Anchored at the start: a project fact that names a
+// background job in passing ("diagnosing a stuck background job…") stays a Lesson. Matched no good one in 632 texts.
+const AGENT_PROCESS = /^\W*(?:an?|the)\s+(?:(?:CI|bg|background)\s+(?:watch|task|job|wrapper)|poll(?:ing)? loop|watch loop)/i;
 // A tool fetched from this machine's own package set, or a PATH into its directories: what this machine lacks and
 // where it gets it, never the repository's own way (`nix develop`, `go run pkg@version`). Round 12: 22 of 65 gotchas.
 const HOST_FETCH = /\bnix\s+(?:shell|run)\b[^;&|`\n]*?\bnixpkgs#[\w.-]+|\bnix-shell\b[^;&|`\n]*?\s-p\s+[\w.-]+|\bPATH=["']?(?:\$\(|\$\{?(?:HOME|GOPATH)\b|~)[^\s:"']*/;
@@ -181,6 +185,7 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   const id = [...text.replace(/`[^`]*`/g, " ").matchAll(/\b[CEuq]\d+\b/g)].map((match) => match[0]).find((candidate) => evidenceOf(candidate, context, { anyCommand: true, error: true }) || context.index.messages.some((message) => message.ordinal === candidate));
   if (id) return `a Lesson is read in later sessions, where ${id} means nothing: say what it shows instead.`;
   if (SHELL_SLIP.test(text)) return "a slip with the shell itself (a pipe hiding an exit code, backticks in double quotes) holds in every repository, so it is no Lesson for this one.";
+  if (AGENT_PROCESS.test(text)) return "a slip with how the agent runs or watches its own work (a background task, a CI watch, a poll loop) holds in every repository: say only what this repository needs, or no Lesson.";
   if (/\b(?:write|edit) tool\b/i.test(text)) return "a slip with the agent's own tools (a file the write tool left without a final newline) holds in every repository: say only what the repository's check needs, or no Lesson.";
   // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
   if (recordsOnly(fix.text) && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;

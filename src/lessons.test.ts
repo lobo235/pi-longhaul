@@ -843,6 +843,13 @@ test("a gotcha whose fix only records the work, or that is about the agent's own
     ["a commit piped into tee", 'git add . && git commit -m wip | tee commit.log', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["a bare cd", "cd sub; cd ..", "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
+    // Live, 2026-12-13: three gotchas in a row about how the session watched its own CI, none about its repository.
+    ["a background watch", "make -k lint", "A background watch whose verdict sits behind a poll loop can end carrying nothing; make lint answers in one call.", /^not remembered: a slip with how the agent runs or watches its own work .*holds in every repository/],
+    ["a CI watch", "make -k lint", "A CI watch scoped by the working directory can watch the wrong repository; make lint in it answers in one call.", /^not remembered: a slip with how the agent runs or watches its own work/],
+    ["a bg task", "make -k lint", "A bg task that redirects its output to a file of its own leaves the notification empty; make lint prints it instead.", /^not remembered: a slip with how the agent runs or watches its own work/],
+    // ...while the repository's own facts that mention a background job in passing stay Lessons.
+    ["a background job named in passing", "make -k lint", "Diagnosing a stuck background job by one level of ps misreads it: make lint spawns its checker three levels down.", undefined],
+    ["a slow check run in the background", "make -k lint", "make lint takes about 500s because it calls a live API per case, so run it as a bg task rather than inline.", undefined],
   ];
   for (const [name, fixCommand, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession(fixCommand));

@@ -8,6 +8,13 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Fixed
+- A gotcha Lesson whose subject is how the agent runs or watches its own work, such as "A background watch…",
+  "A CI watch…" or "A bg task…", is refused: it holds in every repository, so it teaches the project nothing. One live
+  session filed three of these in a row, about the session's own CI watches. Only a sentence that opens with such a
+  subject is refused, so a project fact that names a background job in passing still passes. Across 632 Lesson texts
+  (430 from the sandboxed evals, 130 live attempts and the 72 labelled gotchas), it refuses those four and nothing else.
+
 ## [v1.7.5] - 2026-12-11
 
 ### Fixed
