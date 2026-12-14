@@ -275,7 +275,7 @@ failure and name it, or what it changes, in the text. Naming it is enough (`swap
 Evidence that exited 0 behind a pipe is explained: the pipe returned the last command's exit code.
 A gotcha whose failing command ran in another git repository, from a leading `cd` out of the session's folder, belongs
 to that repository, not this session's project: it is remembered for the session and not sent, and the model is told
-so. A folder under the session's is its own, a nested clone included, and so is a worktree of the same repository or
+so. A gotcha cited by its error (`E<n>`) is judged by the command that hit that error. A folder under the session's is its own, a nested clone included, and so is a worktree of the same repository or
 a folder in no repository (a dependency's source).
 
 A rule quotes the user: one substring of one message, or such quotes from several messages joined with `…`. A quote

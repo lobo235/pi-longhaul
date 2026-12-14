@@ -8,6 +8,11 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Fixed
+- A dead end cited by its error (`E<n>`) is checked by the command that hit that error, so one whose command ran in
+  another git repository stays in the session too. 1.7.6 looked only at a cited command, and a live session sent such
+  a gotcha, about another project's worktree, under its own project the night 1.7.6 shipped.
+
 ## [v1.7.6] - 2026-12-13
 
 ### Fixed

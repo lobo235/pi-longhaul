@@ -383,8 +383,11 @@ test("a dead end whose failing command ran in another repository stays in this s
     const result = await exec(fake.tools[0], { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx);
     // A gotcha that supersedes one is checked the same way: it would replace a Lesson of this project with another's.
     const replacing = await exec(fake.tools[0], { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; npm ci --legacy-peer-deps works", evidence: "C1", fix: "C2", supersedes: "L4" }, ctx);
-    assert.equal(sent(fake.emitted).length, goesOut ? 2 : 0, name);
+    // Cited by its error, the failure is the command that hit it (live, 2026-12-14: an E<n> from a `cd` into another project).
+    const byError = await exec(fake.tools[0], { kind: "dead-end", text: "npm ci exits EUSAGE on this lock until it is given --legacy-peer-deps", evidence: "E1", fix: "C2", lesson: true }, ctx);
+    assert.equal(sent(fake.emitted).length, goesOut ? 3 : 0, name);
     if (!goesOut) assert.match(replacing.content[0].text, /\nnot sent as a Lesson: its failing command ran in another repository \(other\)/, name);
+    if (!goesOut) assert.match(byError.content[0].text, /\nnot sent as a Lesson: its failing command ran in another repository \(other\)/, name);
     if (goesOut) assert.match(result.content[0].text, /Lesson sent: gotcha/, name);
     else assert.match(result.content[0].text, /^remembered X1 [^\n]*\nnot sent as a Lesson: its failing command ran in another repository \(other\), and a Lesson is kept for this session's own project\. Kept for this session only\.$/, name);
   }

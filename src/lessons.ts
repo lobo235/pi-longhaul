@@ -340,8 +340,8 @@ export function commandDir(text: string, cwd: string): string {
  * project's session filed a gotcha about another project's worktree). A folder under the session's own is its own, a nested clone included; a folder in no
  * repository (a dependency's source) stays a Lesson here. git runs only for a folder outside the session's.
  */
-export async function otherRepository(exec: Exec, cwd: string, evidence: readonly LessonEvidence[], signal?: AbortSignal): Promise<string | undefined> {
-  const outside = [...new Set(evidence.filter((item) => item.kind === "command").map((item) => commandDir(item.text, cwd)))]
+export async function otherRepository(exec: Exec, cwd: string, commands: readonly string[], signal?: AbortSignal): Promise<string | undefined> {
+  const outside = [...new Set(commands.map((command) => commandDir(command, cwd)))]
     .filter((dir) => {
       // relative(), not a "/" prefix test: Windows paths use "\\" and may name another drive.
       const rel = relative(cwd, dir);
