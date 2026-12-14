@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.6] - 2026-12-13
+
 ### Fixed
 - A gotcha Lesson whose subject is how the agent runs or watches its own work, such as "A background watch…",
   "A CI watch…" or "A bg task…", is refused: it holds in every repository, so it teaches the project nothing. One live
