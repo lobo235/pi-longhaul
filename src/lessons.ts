@@ -6,6 +6,9 @@
  * a command's exit code, an error the ledger recorded -- resolved here to its text, and anything carrying a credential
  * is refused, never sent (security.md T3).
  */
+import { homedir } from "node:os";
+import { basename, dirname, resolve } from "node:path";
+
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
 import { citable, cut, evidenceOf, gotchaProblem, notAFailure, notAFix, PIPE_HIDES, repoRelative, unrelated } from "./lesson-gotcha.ts";
@@ -322,4 +325,40 @@ export async function whereOf(exec: Exec, cwd: string, signal?: AbortSignal): Pr
   } catch {
     return {};
   }
+}
+
+/** The folder a command ran in: a leading `cd`'s, else the session's, since pi runs every command from that one. */
+export function commandDir(text: string, cwd: string): string {
+  const match = /^\s*cd\s+(?:"([^"$`\\]+)"|'([^']+)'|([^\s;&|$`"'\\]+))\s*(?:$|&&|;|\n)/.exec(text);
+  const target = match?.[1] ?? match?.[2] ?? match?.[3];
+  return !target || target === "-" ? cwd : resolve(cwd, target.replace(/^~(?=$|\/)/, homedir()));
+}
+
+/**
+ * The folder of another repository a gotcha's failing command ran in, or undefined: a Lesson is kept for the session's
+ * own project, and one about another repository briefs the wrong sessions (live, 2026-12-13: one
+ * project's session filed a gotcha about another project's worktree). A folder under the session's own is its own, a nested clone included; a folder in no
+ * repository (a dependency's source) stays a Lesson here. git runs only for a folder outside the session's.
+ */
+export async function otherRepository(exec: Exec, cwd: string, evidence: readonly LessonEvidence[], signal?: AbortSignal): Promise<string | undefined> {
+  const outside = [...new Set(evidence.filter((item) => item.kind === "command").map((item) => commandDir(item.text, cwd)))]
+    .filter((dir) => dir !== cwd && !dir.startsWith(`${cwd}/`));
+  if (!outside.length) return undefined;
+  const commonDir = async (dir: string) => {
+    try {
+      const result = await exec("git", [...GIT_OPTIONS, "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir, timeout: 5000, signal });
+      return result.code === 0 ? result.stdout.trim() || undefined : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const own = await commonDir(cwd);
+  for (const dir of outside) {
+    const theirs = await commonDir(dir);
+    if (!theirs || theirs === own) continue;
+    // Shown to the model: a folder name, so it loses control and format characters.
+    const folder = basename(theirs) === ".git" ? basename(dirname(theirs)) : basename(theirs).replace(/\.git$/, "");
+    return folder.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 100) || "another folder";
+  }
+  return undefined;
 }

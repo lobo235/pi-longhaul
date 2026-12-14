@@ -13,7 +13,7 @@ import { Type } from "typebox";
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
-import { askKept, asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentAsRule, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
+import { askKept, asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentAsRule, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, otherRepository, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
 import { sessionFields } from "./session.ts";
 import { commitRemember, type CommitOutcome } from "./store/commit.ts";
 import { EVENT_ENTRY_TYPE, type PersistedEvent } from "./store/events.ts";
@@ -222,9 +222,12 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   // A rule joined from several messages is carried by its newest part, the one the session state does not hold yet.
   const newest = value.evidence.reduce((best, item) => (Number(item.id.slice(1)) > Number(best.id.slice(1)) ? item : best), value.evidence[0]);
   const cited = value.type === "gotcha" ? { ...params, evidence: value.evidence[0].id } : (params.quote ?? params.text ?? "").trim() !== newest.text ? { ...params, quote: newest.text, text: undefined } : params;
+  const exec: Parameters<typeof whereOf>[0] = (command, args, options) => pi.exec(command, args, options);
+  const elsewhere = value.action !== "obsolete" && value.type === "gotcha" ? await otherRepository(exec, ctx.cwd, value.evidence, signal) : undefined;
   const carrier = value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, cited, branch, config);
   if (!carrier.ok) return carrier.answer;
-  const event: LessonEvent = dropUndefined({ v: 1, ...value, cwd: ctx.cwd, ...(await whereOf((command, args, options) => pi.exec(command, args, options), ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });
+  if (elsewhere) return { content: [{ type: "text", text: `${carrier.text}\nnot sent as a Lesson: its failing command ran in another repository (${elsewhere}), and a Lesson is kept for this session's own project. Kept for this session only.` }], details: { ok: true, remaining: carrier.outcome?.remaining } };
+  const event: LessonEvent = dropUndefined({ v: 1, ...value, cwd: ctx.cwd, ...(await whereOf(exec, ctx.cwd, signal)), transcriptId: sessionFields(ctx).sessionId, at: deps.now().toISOString() });
   pi.appendEntry(LESSON_ENTRY_TYPE, event);
   pi.events.emit(LESSON_CHANNEL, event);
   const what = event.action === "obsolete" ? `obsolete ${event.target}` : `${event.type}${event.supersedes ? ` superseding ${event.supersedes}` : ""}`;

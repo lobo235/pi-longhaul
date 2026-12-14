@@ -353,6 +353,41 @@ test("outside a git repository, or before its first commit, the Lesson goes out 
   assert.deepEqual([event.cwd, "branch" in event, "commit" in event], ["/work/example", false, false]);
 });
 
+/** git answering per folder: each repository's common directory, and the snapshot's branch and commit. */
+const gitIn = (repos: Record<string, string>) => async (command: string, args: string[], options?: { cwd?: string }) =>
+  args.at(-1) !== "--git-common-dir" ? gitOnMain(command, args)
+  : repos[options?.cwd ?? ""] ? { stdout: `${repos[options?.cwd ?? ""]}\n`, stderr: "", code: 0, killed: false } : { stdout: "", stderr: "fatal: not a git repository", code: 128, killed: false };
+
+test("a dead end whose failing command ran in another repository stays in this session only: a Lesson is kept for the session's own project (live, 2026-12-13)", async () => {
+  const repos = { "/work/example": "/work/example/.git", "/work/other/web": "/work/other/.git", "/work/wt-feature": "/work/example/.git", "/work/example/vendor/lib": "/work/example/vendor/lib/.git" };
+  for (const [name, folder, goesOut] of [
+    ["another repository", "/work/other/web", false],
+    ["another repository, quoted", '"/work/other/web"', false],
+    ["a worktree of this repository, elsewhere", "/work/wt-feature", true],
+    ["a folder in no repository (a dependency's source)", "/home/me/go/pkg/mod/example.com/lib@v1.2.0", true],
+    ["a clone nested in the session's own folder", "./vendor/lib", true],
+  ] as const) {
+    const fake = fakePi({ exec: gitIn(repos) });
+    keepsAll(fake.pi);
+    registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
+    const branch = chain([
+      userEntry("m1", "Fix the install"),
+      assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: `cd ${folder} && npm ci` } }]),
+      toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+      assistantEntry("a2", "again", [{ name: "bash", arguments: { command: `cd ${folder} && npm ci --legacy-peer-deps` } }]),
+      toolResultEntry("r2", "a2-t0", "bash", "added 12 packages", false),
+    ]);
+    const { ctx } = fakeCtx({ branch, cwd: "/work/example" });
+    const result = await exec(fake.tools[0], { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx);
+    // A gotcha that supersedes one is checked the same way: it would replace a Lesson of this project with another's.
+    const replacing = await exec(fake.tools[0], { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; npm ci --legacy-peer-deps works", evidence: "C1", fix: "C2", supersedes: "L4" }, ctx);
+    assert.equal(sent(fake.emitted).length, goesOut ? 2 : 0, name);
+    if (!goesOut) assert.match(replacing.content[0].text, /\nnot sent as a Lesson: its failing command ran in another repository \(other\)/, name);
+    if (goesOut) assert.match(result.content[0].text, /Lesson sent: gotcha/, name);
+    else assert.match(result.content[0].text, /^remembered X1 [^\n]*\nnot sent as a Lesson: its failing command ran in another repository \(other\), and a Lesson is kept for this session's own project\. Kept for this session only\.$/, name);
+  }
+});
+
 test("lessons off: lesson fields are ignored, kind obsolete is unknown, a lift of L<n> is an ordinary lift; nothing goes out", async () => {
   const { tool, ctx, emitted, entries } = setup('{"lessons":{"enabled":false}}');
   assert.match((await exec(tool, { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock", evidence: "C1", fix: "C2", lesson: true }, ctx)).content[0].text, /^remembered X1 [^\n]*$/);
