@@ -7,7 +7,7 @@
  * is refused, never sent (security.md T3).
  */
 import { homedir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { REDACTED_VALUE, scrubCredentials, type SpanCredentials } from "./credential-scrub.ts";
 import { GIT_OPTIONS } from "./ledger/handoff-workspace.ts";
@@ -342,7 +342,11 @@ export function commandDir(text: string, cwd: string): string {
  */
 export async function otherRepository(exec: Exec, cwd: string, evidence: readonly LessonEvidence[], signal?: AbortSignal): Promise<string | undefined> {
   const outside = [...new Set(evidence.filter((item) => item.kind === "command").map((item) => commandDir(item.text, cwd)))]
-    .filter((dir) => dir !== cwd && !dir.startsWith(`${cwd}/`));
+    .filter((dir) => {
+      // relative(), not a "/" prefix test: Windows paths use "\\" and may name another drive.
+      const rel = relative(cwd, dir);
+      return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+    });
   if (!outside.length) return undefined;
   const commonDir = async (dir: string) => {
     try {

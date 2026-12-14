@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { resolve } from "node:path";
 
 import { registerRememberTool } from "./remember-tool.ts";
 import { sentAsRule } from "./lessons.ts";
@@ -356,10 +357,11 @@ test("outside a git repository, or before its first commit, the Lesson goes out 
 /** git answering per folder: each repository's common directory, and the snapshot's branch and commit. */
 const gitIn = (repos: Record<string, string>) => async (command: string, args: string[], options?: { cwd?: string }) =>
   args.at(-1) !== "--git-common-dir" ? gitOnMain(command, args)
-  : repos[options?.cwd ?? ""] ? { stdout: `${repos[options?.cwd ?? ""]}\n`, stderr: "", code: 0, killed: false } : { stdout: "", stderr: "fatal: not a git repository", code: 128, killed: false };
+  : repos[resolve(options?.cwd ?? ".")] ? { stdout: `${repos[resolve(options?.cwd ?? ".")]}\n`, stderr: "", code: 0, killed: false } : { stdout: "", stderr: "fatal: not a git repository", code: 128, killed: false };
 
 test("a dead end whose failing command ran in another repository stays in this session only: a Lesson is kept for the session's own project (live, 2026-12-13)", async () => {
-  const repos = { "/work/example": "/work/example/.git", "/work/other/web": "/work/other/.git", "/work/wt-feature": "/work/example/.git", "/work/example/vendor/lib": "/work/example/vendor/lib/.git" };
+  // Keyed as the platform resolves them, so the table holds on Windows too ("/work/example" is "D:\\work\\example" there).
+  const repos = Object.fromEntries(Object.entries({ "/work/example": "/work/example/.git", "/work/other/web": "/work/other/.git", "/work/wt-feature": "/work/example/.git", "/work/example/vendor/lib": "/work/example/vendor/lib/.git" }).map(([folder, common]) => [resolve(folder), common]));
   for (const [name, folder, goesOut] of [
     ["another repository", "/work/other/web", false],
     ["another repository, quoted", '"/work/other/web"', false],
