@@ -12,6 +12,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 - A dead end cited by its error (`E<n>`) is checked by the command that hit that error, so one whose command ran in
   another git repository stays in the session too. 1.7.6 looked only at a cited command, and a live session sent such
   a gotcha, about another project's worktree, under its own project the night 1.7.6 shipped.
+- A rule that is only a question ("Shouldn't it be doing that itself?") is refused: read alone in a later session it
+  instructs nothing. A request asked as a question ("Can you always…?") still goes.
 
 ## [v1.7.6] - 2026-12-13
 

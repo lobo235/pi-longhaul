@@ -224,6 +224,9 @@ function recordBody(params: LessonRequest, context: ToolContext, cwd: string, ch
   // One with a limit or an "always" is a rule ("Finally, never commit generated files.").
   const step = parts.find((part) => part.ordinal && /^(?:and\s+)?(?:then|next(?! time)|afterwards|after that|finally)\b/i.test(part.text) && !limiting(part.text) && !/\b(?:always|every|each|from now on)\b/i.test(part.text));
   if (step) return fail(`"${step.text.slice(0, 160)}" is a step of the user's task, not a standing rule: a rule is what holds beyond this task. If the user states it as one, quote it with the sentence before that says so; if not, record nothing.`);
+  // A live rule Lesson (2026-12-14) was only "Shouldn't it be doing that itself?": a question asks, and read alone it instructs
+  // nothing. A request asked politely ("Can you always…?") is still an instruction.
+  if (parts.every((part) => part.text.trim().endsWith("?") && !/^(?:please,?\s+)?(?:can|could|would|will)\s+you\b/i.test(part.text.trim()))) return fail(`"${parts.map((part) => part.text).join(" … ").slice(0, 160)}" is a question, and a rule says what to do: quote the user's words that say it, or record nothing.`);
   const pronoun = /^(it|it's|its|they|they're|that's|that is|this is)\b/i.exec(parts[0].text)?.[1];
   if (pronoun) return fail(`a Lesson is read on its own, where "${pronoun.toLowerCase()}" names nothing: quote from where the user names what the rule is about, or join their earlier words with ….`);
   const quoted = parts.map((part) => part.text).join(" … ");

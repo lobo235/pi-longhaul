@@ -635,6 +635,22 @@ test("a rule whose sentence opens on a pronoun is refused: read alone, it names 
   assert.equal(sent(named.emitted)[0]?.text, 'Change to the review-line rule: it is "Reviewed: YYYY-MM-DD" now, with the full date, still the last line of the page');
 });
 
+// Seen in use (2026-12-14): a live rule Lesson was the whole rule "Shouldn't it be doing that itself?". A question asks; read
+// alone in a later session it instructs nothing. A rule that asks and then says what to do keeps its statement.
+test("a rule that is only a question is refused; a question beside the instruction it leads to goes", async () => {
+  const asks = setup(ENABLED, chain([userEntry("m1", "Shouldn't it be doing that itself? The sync already has the token."), assistantEntry("a1", "ok")]));
+  const result = await exec(asks.tool, { kind: "correction", quote: "Shouldn't it be doing that itself?", lesson: true }, asks.ctx);
+  assert.match(result.content[0].text, /^not remembered: "Shouldn't it be doing that itself\?" is a question/);
+  assert.equal(sent(asks.emitted).length, 0);
+  const tells = setup(ENABLED, chain([userEntry("m1", "Why are you polling the CI by hand? Never poll it; use fj-ex actions jobs --watch instead."), assistantEntry("a1", "ok")]));
+  await exec(tells.tool, { kind: "correction", quote: "Why are you polling the CI by hand? Never poll it; use fj-ex actions jobs --watch instead.", lesson: true }, tells.ctx);
+  assert.equal(sent(tells.emitted).length, 1);
+  // A request asked politely is still an instruction.
+  const polite = setup(ENABLED, chain([userEntry("m1", "Can you always run the headless suite before pushing to GitHub?"), assistantEntry("a1", "ok")]));
+  await exec(polite.tool, { kind: "correction", quote: "Can you always run the headless suite before pushing to GitHub?", lesson: true }, polite.ctx);
+  assert.equal(sent(polite.emitted).length, 1);
+});
+
 // Seen in use (2026-12-10): a session kept both of the user's standing rules for itself only, so no later session saw them.
 test("with Lessons on, a correction kept without the lesson flag is told how to keep it for later sessions too", async () => {
   const { tool, ctx } = setup();
