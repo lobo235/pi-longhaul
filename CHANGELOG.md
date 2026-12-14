@@ -8,6 +8,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.8] - 2026-12-14
+
+### Changed
+
+- pi **1.10.0** is verified and recorded in `pi-compat.json`, so sessions on the 1.10 line run without the unverified
+  notice. No extension contract moved: the nightly job's steps pass on it (#65), and `npm test` (1179 tests), the
+  packed-package compaction smoke, `npm run cross-version` (21 pi versions, 210 model requests) and one live
+  compaction against a real model are green. pi 1.10.0's changes do not reach Longhaul: its one breaking change is
+  codemode's `reachesTools`, which Longhaul does not use, it registers no pending namespace, and pi's
+  `SessionManager` and compaction declarations are unchanged. The vendored `@earendil-works/pi-coding-agent` moves
+  1.9.0 → 1.10.0.
+
 ## [v1.7.7] - 2026-12-14
 
 ### Fixed
