@@ -213,7 +213,8 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
     return rejection?.code === "lesson-drops" && rejection.target === target && Array.isArray(rejection.named) ? rejection.named.map(String) : [];
   });
   const confirmed = (target: string, clauses: readonly string[]) => { const seen = namedBefore(target); return clauses.every((clause) => seen.includes(clause)); };
-  const body = lessonBodyOf(params, buildToolContext(branch), credentials, ctx.cwd, { lookup, confirmed, sentFrom: (text) => sentFrom(branch, text) });
+  const context = buildToolContext(branch);
+  const body = lessonBodyOf(params, context, credentials, ctx.cwd, { lookup, confirmed, sentFrom: (text) => sentFrom(branch, text) });
   if (!body.ok) return body.code ? { content: [{ type: "text", text: `not remembered: ${body.error}` }], details: { ok: false, remaining: undefined, rejection: { code: body.code, detail: body.error, target: body.target, ...(body.named && { named: body.named }) } } } : refused(body.error, "lesson");
   const value = body.value;
   const repeat = repeatOf(branch, value);
@@ -223,7 +224,10 @@ async function rememberLesson(pi: ExtensionAPI, deps: RememberDeps, params: Reme
   const newest = value.evidence.reduce((best, item) => (Number(item.id.slice(1)) > Number(best.id.slice(1)) ? item : best), value.evidence[0]);
   const cited = value.type === "gotcha" ? { ...params, evidence: value.evidence[0].id } : (params.quote ?? params.text ?? "").trim() !== newest.text ? { ...params, quote: newest.text, text: undefined } : params;
   const exec: Parameters<typeof whereOf>[0] = (command, args, options) => pi.exec(command, args, options);
-  const elsewhere = value.action !== "obsolete" && value.type === "gotcha" ? await otherRepository(exec, ctx.cwd, value.evidence, signal) : undefined;
+  // The failing commands: an error stands for the command that hit it (live, 2026-12-14: an E<n> whose command was a
+  // `cd` into another project's worktree went out under this one).
+  const failing = value.evidence.map((item) => (item.kind === "error" ? context.ledger.errors.find((record) => record.id === item.id)?.sourceCommand : item.kind === "command" ? item.text : undefined)).filter((command): command is string => Boolean(command));
+  const elsewhere = value.action !== "obsolete" && value.type === "gotcha" ? await otherRepository(exec, ctx.cwd, failing, signal) : undefined;
   const carrier = value.action === "obsolete" ? { ok: true as const, text: "" } : commitCarrier(pi, deps, cited, branch, config);
   if (!carrier.ok) return carrier.answer;
   if (elsewhere) return { content: [{ type: "text", text: `${carrier.text}\nnot sent as a Lesson: its failing command ran in another repository (${elsewhere}), and a Lesson is kept for this session's own project. Kept for this session only.` }], details: { ok: true, remaining: carrier.outcome?.remaining } };
