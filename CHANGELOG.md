@@ -8,6 +8,21 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.6] - 2026-12-13
+
+### Fixed
+- A gotcha Lesson whose subject is how the agent runs or watches its own work, such as "A background watch…",
+  "A CI watch…" or "A bg task…", is refused: it holds in every repository, so it teaches the project nothing. One live
+  session filed three of these in a row, about the session's own CI watches. Only a sentence that opens with such a
+  subject is refused, so a project fact that names a background job in passing still passes. Across 632 Lesson texts
+  (430 from the sandboxed evals, 130 live attempts and the 72 labelled gotchas), it refuses those four and nothing else.
+- A dead end whose failing command ran in another git repository, from a leading `cd` out of the session's folder, is
+  remembered for the session but not sent as a Lesson, and the model is told why. It belongs to that repository, so
+  sending it filed it under the session's project, with that project's commit. Seen live: a session started in one
+  project filed a test-suite gotcha about another project's worktree. A folder under the session's own still sends, a
+  nested clone included, and so does a worktree of the same repository or a folder in no repository, such as a
+  dependency's source. Of the 34 Lessons kept so far, this would have held back only that one.
+
 ## [v1.7.5] - 2026-12-11
 
 ### Fixed

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { resolve } from "node:path";
 
 import { registerRememberTool } from "./remember-tool.ts";
 import { sentAsRule } from "./lessons.ts";
@@ -351,6 +352,42 @@ test("outside a git repository, or before its first commit, the Lesson goes out 
   await exec(fake.tools[0], { kind: "correction", quote: "never regenerate that lock with plain npm", lesson: true }, ctx);
   const [event] = sent(fake.emitted);
   assert.deepEqual([event.cwd, "branch" in event, "commit" in event], ["/work/example", false, false]);
+});
+
+/** git answering per folder: each repository's common directory, and the snapshot's branch and commit. */
+const gitIn = (repos: Record<string, string>) => async (command: string, args: string[], options?: { cwd?: string }) =>
+  args.at(-1) !== "--git-common-dir" ? gitOnMain(command, args)
+  : repos[resolve(options?.cwd ?? ".")] ? { stdout: `${repos[resolve(options?.cwd ?? ".")]}\n`, stderr: "", code: 0, killed: false } : { stdout: "", stderr: "fatal: not a git repository", code: 128, killed: false };
+
+test("a dead end whose failing command ran in another repository stays in this session only: a Lesson is kept for the session's own project (live, 2026-12-13)", async () => {
+  // Keyed as the platform resolves them, so the table holds on Windows too ("/work/example" is "D:\\work\\example" there).
+  const repos = Object.fromEntries(Object.entries({ "/work/example": "/work/example/.git", "/work/other/web": "/work/other/.git", "/work/wt-feature": "/work/example/.git", "/work/example/vendor/lib": "/work/example/vendor/lib/.git" }).map(([folder, common]) => [resolve(folder), common]));
+  for (const [name, folder, goesOut] of [
+    ["another repository", "/work/other/web", false],
+    ["another repository, quoted", '"/work/other/web"', false],
+    ["a worktree of this repository, elsewhere", "/work/wt-feature", true],
+    ["a folder in no repository (a dependency's source)", "/home/me/go/pkg/mod/example.com/lib@v1.2.0", true],
+    ["a clone nested in the session's own folder", "./vendor/lib", true],
+  ] as const) {
+    const fake = fakePi({ exec: gitIn(repos) });
+    keepsAll(fake.pi);
+    registerRememberTool(fake.pi, { readConfig: () => ENABLED, now });
+    const branch = chain([
+      userEntry("m1", "Fix the install"),
+      assistantEntry("a1", "trying", [{ name: "bash", arguments: { command: `cd ${folder} && npm ci` } }]),
+      toolResultEntry("r1", "a1-t0", "bash", "npm error code EUSAGE\n\nCommand exited with code 1", true),
+      assistantEntry("a2", "again", [{ name: "bash", arguments: { command: `cd ${folder} && npm ci --legacy-peer-deps` } }]),
+      toolResultEntry("r2", "a2-t0", "bash", "added 12 packages", false),
+    ]);
+    const { ctx } = fakeCtx({ branch, cwd: "/work/example" });
+    const result = await exec(fake.tools[0], { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; it needs --legacy-peer-deps", evidence: "C1", fix: "C2", lesson: true }, ctx);
+    // A gotcha that supersedes one is checked the same way: it would replace a Lesson of this project with another's.
+    const replacing = await exec(fake.tools[0], { kind: "dead-end", text: "plain npm ci fails EUSAGE on this lock; npm ci --legacy-peer-deps works", evidence: "C1", fix: "C2", supersedes: "L4" }, ctx);
+    assert.equal(sent(fake.emitted).length, goesOut ? 2 : 0, name);
+    if (!goesOut) assert.match(replacing.content[0].text, /\nnot sent as a Lesson: its failing command ran in another repository \(other\)/, name);
+    if (goesOut) assert.match(result.content[0].text, /Lesson sent: gotcha/, name);
+    else assert.match(result.content[0].text, /^remembered X1 [^\n]*\nnot sent as a Lesson: its failing command ran in another repository \(other\), and a Lesson is kept for this session's own project\. Kept for this session only\.$/, name);
+  }
 });
 
 test("lessons off: lesson fields are ignored, kind obsolete is unknown, a lift of L<n> is an ordinary lift; nothing goes out", async () => {
@@ -843,6 +880,13 @@ test("a gotcha whose fix only records the work, or that is about the agent's own
     ["a commit piped into tee", 'git add . && git commit -m wip | tee commit.log', "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["a bare cd", "cd sub; cd ..", "make lint fails on a file without a final newline; add one and lint passes.", /^not remembered: C2 only records the work/],
     ["the write tool", "printf '\\n' >> docs/x.md && make lint", "Files written with the write tool end without a trailing newline, which make lint rejects; add one.", /^not remembered: a slip with the agent's own tools .*say only what the repository's check needs/],
+    // Live, 2026-12-13: three gotchas in a row about how the session watched its own CI, none about its repository.
+    ["a background watch", "make -k lint", "A background watch whose verdict sits behind a poll loop can end carrying nothing; make lint answers in one call.", /^not remembered: a slip with how the agent runs or watches its own work .*holds in every repository/],
+    ["a CI watch", "make -k lint", "A CI watch scoped by the working directory can watch the wrong repository; make lint in it answers in one call.", /^not remembered: a slip with how the agent runs or watches its own work/],
+    ["a bg task", "make -k lint", "A bg task that redirects its output to a file of its own leaves the notification empty; make lint prints it instead.", /^not remembered: a slip with how the agent runs or watches its own work/],
+    // ...while the repository's own facts that mention a background job in passing stay Lessons.
+    ["a background job named in passing", "make -k lint", "Diagnosing a stuck background job by one level of ps misreads it: make lint spawns its checker three levels down.", undefined],
+    ["a slow check run in the background", "make -k lint", "make lint takes about 500s because it calls a live API per case, so run it as a bg task rather than inline.", undefined],
   ];
   for (const [name, fixCommand, text, expected] of cases) {
     const { tool, ctx, emitted } = setup(ENABLED, lintSession(fixCommand));

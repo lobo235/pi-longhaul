@@ -440,7 +440,12 @@ A transcript or a model answer can be arbitrarily long, and a compaction runs in
 
 At every compaction, Longhaul runs git in the session's working directory for the workspace snapshot. With Lessons
 on, a Lesson write runs one more command, `rev-parse HEAD --abbrev-ref HEAD` for its commit and branch, with the
-same options and a 5-second timeout, which reads no file content. Longhaul runs nothing else. The directory can be any checkout, including one whose `.git/config` and `.gitattributes` came
+same options and a 5-second timeout, which reads no file content. A gotcha whose failing command opens with a `cd`
+out of the session's folder also runs `rev-parse --path-format=absolute --git-common-dir`, with the same options and
+timeout, in the session's folder and in that one, to tell whether it is another repository. That folder is named by
+the model's own command, which already ran there when the bash tool shares pi's filesystem, and the command reads no
+file content. Under a sandboxed bash tool it tells the model at most whether a folder of pi's host is in a repository,
+and that repository's folder name. Longhaul runs nothing else. The directory can be any checkout, including one whose `.git/config` and `.gitattributes` came
 from someone else (an unpacked archive, a shared disk), so the commands must not run anything that repository
 configures.
 
