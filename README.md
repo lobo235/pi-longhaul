@@ -262,6 +262,11 @@ commits (hex words such as `3fa9c21b`; one, a UUID or `ed25519` is fine), a fix 
 the failure was not git's (greps of saved output or a `git log` around the commit change nothing), and a fix that only reads the result (`gh pr view`, `gh run list`, `git status`, `git
 log`, or a tool call whose `action` is `status`, `view` or `list`, or whose tool or a proxy's target ends in one, such as
 `nomad_job_status`) unless the failure was that same kind of read. The runs a refusal offers as the fix leave these out.
+A fix must have run at or after the failure it got past: a cited fix that ran only once and carries a lower id than
+the failure ran only before it (an id is issued at a command's first run and never reused), and a fix whose record is
+the failure's own record — an `E<n>` whose source command failed, then exited 0 on a re-run — is the failure itself.
+Both are refused: cite the run after the failure that worked. A bug fixed in the repository's own code is in its
+history, not a Lesson.
 A fix that is a tool call is checked the same way on every string in its arguments (`ssh_exec {"command": "sudo …"}`
 is a machine change, a path outside the repository is this machine's), and one that destroys or stops
 something is refused, since a Lesson must never teach that as the way that works: a delete, destroy, purge, prune,

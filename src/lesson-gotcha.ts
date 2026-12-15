@@ -190,6 +190,19 @@ export function gotchaProblem(text: string, failure: LessonEvidence, fix: Lesson
   // Round 8: a commit cited as the fix of a failure that was not git's; it records the work, it got past nothing.
   if (recordsOnly(fix.text) && !(failure.kind === "command" && /^\s*git\b/.test(failure.text))) return `${fix.id} only records the work (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
   if (readsOnly(fix, context) && !readsOnly(failure, context)) return `${fix.id} only reads the result (\`${fix.text.slice(0, 120)}\`); a gotcha's fix is the command that got past the failure: cite that one, or no Lesson.`;
+  // The timing rule (handoff 2026-12-15, L5): a fix is the command that got past the failure, so it must
+  // have run at or after it. An id is issued at a command's first run and never reused, so a fix with a lower id that
+  // ran only once ran only before the failure first appeared. A fix whose record is the failure's own record is the
+  // failure re-run: reachable only through an E<n>, whose source command failed and then succeeded on a re-run, since
+  // a command cited as a failure exited non-zero and a fix zero (the same record cannot be both).
+  const failureRecord = failure.kind === "command"
+    ? context.ledger.commands.find((candidate) => candidate.id === failure.id)
+    : context.ledger.commands.find((candidate) => candidate.command === context.ledger.errors.find((record) => record.id === failure.id)?.sourceCommand);
+  if (failureRecord) {
+    const fixRecord = context.ledger.commands.find((candidate) => candidate.id === fix.id);
+    if (fixRecord?.runs === 1 && Number(fixRecord.id.slice(1)) < Number(failureRecord.id.slice(1))) return `${fix.id} (\`${head(fix.text)}\`) ran once, before the failure, so it did not get past it: cite the run after the failure that worked. A bug fixed in the repository's own code is in its history, not a Lesson.`;
+    if (fixRecord?.id === failureRecord.id) return `${fix.id} (\`${head(fix.text)}\`) is the failure itself re-run: it failed, then exited 0, so the citation names the failure, not a way past it. Cite the command or tool call that got past the failure, or name the change in the text, or no Lesson.`;
+  }
   if (PROGRESS.test(text)) return "a gotcha says what fails in this repository and what works instead, not how the work went: leave the progress out, or no Lesson.";
   const ids = [...new Set(text.replace(UUID, " ").match(TASK_ID) ?? [])];
   if (ids.length >= 2) return `a Lesson is read by later sessions on other work, where this session's runs and commits (${ids.slice(0, 4).join(", ")}) mean nothing: say the gotcha without them, or no Lesson.`;
