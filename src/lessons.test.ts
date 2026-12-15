@@ -951,6 +951,40 @@ test("a gotcha whose fix only reads the result (a pr view, git status, a status 
   }
 });
 
+// Handoff 2026-12-15 (L5): the fix it cites ran once, before the failure's source run, so it cannot be what
+// got past the failure — the real "fix" was a change to the code. An id is issued at a command's first run and never
+// reused, so a fix with a lower id that ran only once ran only before the failure first appeared.
+test("a gotcha whose fix ran once before the failure is refused: it did not get past it (handoff L5)", async () => {
+  const entries = chain([
+    userEntry("m1", "convert the markdown"),
+    assistantEntry("a1", "probing the tool", [{ name: "bash", arguments: { command: "pandoc --version" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "pandoc 3.1.3", false),
+    assistantEntry("a2", "building", [{ name: "bash", arguments: { command: "make build" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "make: pandoc: No such file or directory\n\nCommand exited with code 1", true),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, entries);
+  const text = (await exec(tool, { kind: "dead-end", text: "make build needs pandoc, which this machine lacks; the version probe shows what is missing", evidence: "C2", fix: "C1", lesson: true }, ctx)).content[0].text;
+  assert.match(text, /^not remembered: C1 \(`pandoc --version`\) ran once, before the failure/, text);
+  assert.deepEqual(sent(emitted), []);
+});
+
+// Handoff section 4, "also consider": the fix is the very run that produced the failure — an E<n> whose source command
+// failed, then succeeded on a re-run. Live umami L4 cites "the same failing query" as its fix. A re-run that succeeds
+// names the failure, not a way past it; the command field cannot carry a code change.
+test("a gotcha whose fix is the failure itself re-run is refused: the citation names the failure, not a way past it", async () => {
+  const entries = chain([
+    userEntry("m1", "run the suite"),
+    assistantEntry("a1", "running", [{ name: "bash", arguments: { command: "npm test" } }]),
+    toolResultEntry("r1", "a1-t0", "bash", "FAIL src/x.test.ts: column u.id does not exist\n\nCommand exited with code 1", true),
+    assistantEntry("a2", "re-running", [{ name: "bash", arguments: { command: "npm test" } }]),
+    toolResultEntry("r2", "a2-t0", "bash", "PASS", false),
+  ]);
+  const { tool, ctx, emitted } = setup(ENABLED, entries);
+  const text = (await exec(tool, { kind: "dead-end", text: "the suite's first run fails on the stale column; the re-run passes once the mapping is right", evidence: "E1", fix: "C1", lesson: true }, ctx)).content[0].text;
+  assert.match(text, /^not remembered: C1 \(`npm test`\) is the failure itself re-run/, text);
+  assert.deepEqual(sent(emitted), []);
+});
+
 /** Calls in order on one branch: each answer joins the branch, as pi appends a tool result. */
 function stepper(entries: ReturnType<typeof userEntry>[], lessons: Record<string, { text: string; type: string }>) {
   let branch = [...entries];

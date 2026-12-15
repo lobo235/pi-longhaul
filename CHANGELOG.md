@@ -8,6 +8,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.9] - 2026-12-15
+
+### Fixed
+
+- A gotcha whose cited fix ran before the failure is refused: an id is issued at a command's first run and never
+  reused, so a fix with a lower id that ran only once ran only before the failure first appeared — it did not get
+  past it. Live, 2026-12-15: a live session's L5 cites a version probe that ran once, before the build failure, as the fix
+  for a missing binary; the real fix was a change to the code, which a citation cannot carry. A fix whose record is
+  the failure's own (an `E<n>` whose source command failed, then exited 0 on a re-run) is refused too: the citation
+  names the failure, not a way past it. Both read the ledger's own records and add no model call; no eval session
+  holds a Lesson attempt, so the claim is exactness on the live case, not a corpus count.
+
 ## [v1.7.8] - 2026-12-14
 
 ### Changed
