@@ -181,6 +181,14 @@
         "npm run cross-version -- --extra 1.10.0: the 21-version cross-version smoke, upgrade and downgrade, 210 model requests",
         "the live check: one real compaction by pi 1.10.0 on the synthetic setup-check session in a throwaway agent dir, against a local qwen model; the log shows a compaction record, not fallback"
       ]
+    },
+    {
+      "pi": "1.11.0",
+      "date": "2026-12-22",
+      "how": [
+        "npm test on the vendored pi 1.11.0 (contract checks), npm run smoke, npm run cross-version -- --extra 1.11.0",
+        "worktree off origin/main; live check: one real compaction by pi 1.11.0 on the synthetic setup-check session, a compaction record and not a fallback"
+      ]
     }
   ]
 }
