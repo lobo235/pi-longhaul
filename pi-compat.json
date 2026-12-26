@@ -117,7 +117,7 @@
       "pi": "1.5.1",
       "date": "2026-11-10",
       "how": [
-        "npm test on the vendored pi: typecheck, unit suite, load smoke, extension-API contract checks — all green",
+        "npm test on the vendored pi: typecheck, unit suite, load smoke, extension-API contract checks \u2014 all green",
         "npm run smoke: one compaction by 1.5.1 against a fake model",
         "npm run cross-version -- --extra 1.5.1: it continues transcripts every listed pi wrote and they continue its"
       ]
@@ -188,6 +188,14 @@
       "how": [
         "npm test on the vendored pi 1.11.0 (contract checks), npm run smoke, npm run cross-version -- --extra 1.11.0",
         "worktree off origin/main; live check: one real compaction by pi 1.11.0 on the synthetic setup-check session, a compaction record and not a fallback"
+      ]
+    },
+    {
+      "pi": "1.12.0",
+      "date": "2026-12-26",
+      "how": [
+        "npm test on the vendored pi 1.12.0 (contract checks), npm run smoke, npm run cross-version -- --extra 1.12.0",
+        "worktree off origin/main; live check: one real compaction by pi 1.12.0 on the synthetic setup-check session, a compaction record and not a fallback"
       ]
     }
   ]

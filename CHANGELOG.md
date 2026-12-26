@@ -8,6 +8,18 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.7.11] - 2026-12-26
+
+### Changed
+
+- pi **1.12.0** is verified and recorded in `pi-compat.json`, so sessions on the 1.12 line run without the unverified
+  notice. No extension contract moved: `npm test` on the vendored pi 1.12.0 (contract checks; the version gate fails
+  only on the unrecorded line, before the record), `npm run smoke` (the packed-package compaction smoke),
+  `npm run cross-version -- --extra 1.12.0` (the new pi continues transcripts every listed pi wrote, and they
+  continue its), and the live check -- one real compaction by pi 1.12.0 on the synthetic setup-check session, a
+  `compaction` record and not a `fallback`. All of it in a worktree off origin/main; the clone's working branch is
+  untouched.
+
 ## [v1.7.10] - 2026-12-21
 
 ### Changed
