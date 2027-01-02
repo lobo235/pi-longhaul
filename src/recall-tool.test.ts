@@ -161,10 +161,10 @@ test("recall tool: what a span record may hold, hostile or malformed, never thro
   ]);
   const at = (id: string) => new Date((entries.find((entry) => entry.id === id) as { message: { timestamp: number } }).message.timestamp).toISOString();
   const commands = [null, 7, { ...command, id: "C8", command: 5 }, { ...command, id: "C9\n\u001b[31m", command: "ls" }, { ...command, id: "C1", command: prefix, lastRanAt: at("t1") }, { ...command, id: "C2", command: "", lastRanAt: at("t1") }, { ...command, id: "C3", command: "c", lastRanAt: at("t1") }, { ...command, id: "C4", command: login, lastRanAt: at("t3") }];
-  const errors = [null, { id: "E1", signature: "x", sourceCommand: 5, resolved: false, lastSeenPass: 1 }];
+  const errors = [null, { id: "E1", signature: "x", sourceCommand: 5, resolved: false, lastSeenPass: 1 }, { id: "E2", signature: "x", sourceCommand: null, resolved: false, lastSeenPass: 1 }];
   const branchOf = chain([...entries, compactionEntry("c1", { compactor: "state", state: {}, caps: {}, ledger: { commands: [], errors: [] }, narrative: {}, readFiles: [], modifiedFiles: [] }), customEntry("s1", SPAN_ENTRY_TYPE, { v: 1, span: 1, compactionEntryId: "c1", events: [], ledger: { commands, errors } })]);
   const { ctx } = fakeCtx({ branch: branchOf });
-  const cases: Array<[string, RegExp]> = [["C1", /\nright output$/], ["C2", /^C2 has no output/], ["C3", /^C3 has no output/], ["C8", /^There is no command C8/], ["E1", /^There is no error E1/], ["C4", /^Output of C4 `vault login <redacted>`/]];
+  const cases: Array<[string, RegExp]> = [["C1", /\nright output$/], ["C2", /^C2 has no output/], ["C3", /^C3 has no output/], ["C8", /^There is no command C8/], ["E1", /^There is no error E1/], ["E2", /^There is no error E2/], ["C4", /^Output of C4 `vault login <redacted>`/]];
   for (const [query, expected] of cases) {
     const text = (await exec(tool, { what: "output", query }, ctx)).content[0].text;
     assert.match(text, expected, query);

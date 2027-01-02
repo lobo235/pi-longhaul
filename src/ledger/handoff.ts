@@ -135,7 +135,7 @@ export function isCommandRecord(value: unknown): value is CommandRecord {
 
 export function isErrorRecord(value: unknown): value is ErrorRecord {
   const record = value as Partial<ErrorRecord> | null;
-  return typeof record === "object" && record !== null && typeof record.id === "string" && /^E\d+$/.test(record.id) && typeof record.signature === "string" && (record.sourceCommand == null || typeof record.sourceCommand === "string") && typeof record.lastSeenPass === "number";
+  return typeof record === "object" && record !== null && typeof record.id === "string" && /^E\d+$/.test(record.id) && typeof record.signature === "string" && (record.sourceCommand === undefined || typeof record.sourceCommand === "string") && typeof record.lastSeenPass === "number";
 }
 
 /**

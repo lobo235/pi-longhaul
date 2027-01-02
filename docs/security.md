@@ -355,7 +355,8 @@ the session (a web page, a README, another agent's message) could try to plant a
   can serialize is recorded as `<redacted>` rather than throwing.
 - `longhaul_recall what=output` looks up every id recall lists, the span records' included; malformed records are
   skipped, and a command is redacted again when read back and shown. It answers with the run that has the record's text
-  and time. For a text that was cut, that is the only run of that time with the same beginning, or none. It refuses a
+  and time. For a text that was cut, that is the only run of that time with the same beginning, or none. When no run
+  has the time (a rerun that never finished), the newest run of the text answers, unless a longer command begins alike. It refuses a
   redacted command, and an error whose recorded line was cut or redacted.
 - `longhaul_recall what=output` replaces each credential line with a marker, by the same filter Learned values
   use: command-style secrets, credential-named keys in aligned tables (`token    hvs.x`), the lines under a YAML

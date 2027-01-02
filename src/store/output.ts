@@ -77,15 +77,20 @@ const MIN_CUT_CHARS = 40;
 /**
  * The run behind a command record: the newest with its text and its recorded run time. A record's text may be cut, by
  * the ledger's budget ("...", handoff.ts) or by the span record (bare, cold.ts), and commands can share a long
- * beginning, so a cut one needs the time and a single match. Only a record without a time goes by its text alone.
+ * beginning, so a cut one needs the time and a single match. With no run of that time (a rerun that never finished, or
+ * a record without one) the newest run of its text answers, unless a longer command here begins the same.
  */
 function runOf(runs: Run[], record: CommandRecord): Run | undefined {
-  if (record.lastRanAt === undefined) return runs.filter((run) => recallable(run) && sameCommand(run, record.command)).at(-1);
-  const then = runs.filter((run) => run.at === record.lastRanAt && run.command !== undefined);
-  const whole = then.filter((run) => recallable(run) && sameCommand(run, record.command)).at(-1);
+  const same = runs.filter((run) => recallable(run) && sameCommand(run, record.command));
   const kept = normalizeCommand(record.truncated ? record.command.replace(/\.\.\.$/, "") : record.command);
-  const cut = whole || kept.length < MIN_CUT_CHARS ? [] : then.filter((run) => normalizeCommand(run.command!).startsWith(kept));
-  return whole ?? (cut.length === 1 && recallable(cut[0]) ? cut[0] : undefined);
+  const alike = kept.length < MIN_CUT_CHARS ? [] : runs.filter((run) => run.command !== undefined && normalizeCommand(run.command).startsWith(kept) && !sameCommand(run, record.command));
+  if (record.lastRanAt !== undefined) {
+    const whole = same.filter((run) => run.at === record.lastRanAt).at(-1);
+    if (whole) return whole;
+    const cut = alike.filter((run) => run.at === record.lastRanAt);
+    if (cut.length > 0) return cut.length === 1 && recallable(cut[0]) ? cut[0] : undefined;
+  }
+  return alike.length === 0 ? same.at(-1) : undefined;
 }
 /** A run whose command carried a secret is never an answer, whichever id led to it (security.md T3). */
 const recallable = (run: Run) => run.command === undefined || (run.command !== REDACTED_COMMAND && !containsSecret(run.command));
