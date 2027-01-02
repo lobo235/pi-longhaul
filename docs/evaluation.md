@@ -249,7 +249,35 @@ requests kept as rules, are as many as before. The chained runs of the same pair
 lifts, `main` 217/227 and 33/33) differ less than two runs of near-identical code did (`stray` 15 at `900ead3`
 and 40 at `main`), so they are not read as a change.
 
-**This release** (2026-10-10, commit `6fab98f`: the seed floor of #14 and the Goal line of #16, same model and
+**This release** (2027-01-02, v1.8.0 at commit `4363b5b`, pi 1.12.0; one chained run, both arms in the same process, one
+call at a time). Thinking level `low`, which the sessions were recorded at: the server no longer offers the `medium` of the
+runs below, so their times and pi's token counts are not compared with these.
+
+| | `state` | `pi-default` |
+|---|---|---|
+| `goal` | 76/76 | 76/76 |
+| `rules` | **227**/227 | 189/227 |
+| `span` | **22**/22 | 15/22 |
+| `earlier` | **205**/205 | 174/205 |
+| `lifts` | 33/33 | 21/33, see below |
+| `values` | 8/9 | **9**/9 |
+| `history` | 4/5 | **5**/5 |
+| `stray` (lower is better) | 82 | — |
+| `reused` | 0.81 | **0.93** |
+| `facts` | 0.34 | **0.66** |
+| `in` / `out` tokens (mean) | **5,782 / 343** | 11,933 / 6,787 |
+| `p50` / `p90` | **6 s / 9 s** | 41 s / 66 s |
+| characters (mean) | **8,754** | 24,685 |
+
+- **pi's `lifts` read worse than they are.** In all 12 misses pi's summary keeps the withdrawn rule's line and says
+  elsewhere that the rule was lifted. The scorer counts the first line as in force; a reader would likely take both in. The
+  README makes no claim from this row.
+- **Stray rules are Longhaul's weak spot.** The 82 lines are 7 messages, counted again at each later compaction: feature
+  requests in two sessions ("Add a --quiet option that prints errors and nothing else."). The October run had 18 lines.
+- **pi keeps more values.** Its summary is almost three times as long, and it names more of what the next messages used.
+- Every Longhaul compaction took one model call.
+
+**October 2026** (2026-10-10, commit `6fab98f`: the seed floor of #14 and the Goal line of #16, same model and
 settings, one chained run and one takeover run, each with pi's own compaction alongside):
 
 | labeled | chained `state` | `state-unlearned` | `pi-default` | takeover `state` | `pi-default` |

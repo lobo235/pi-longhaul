@@ -1,10 +1,10 @@
 # Longhaul
 
-![Longhaul against pi's own compaction: what the model sees after a compaction (a new ~5k-token summary plus replayed old reasoning, against a state of about 3.4k tokens and room for work), the same small state at compaction 1 and 90, Lessons kept for the next session, and how each compaction works: code writes the facts, the model answers one checked diff, the next span starts clean](https://raw.githubusercontent.com/lobo235/pi-longhaul/main/.github/assets/infographic.png)
+![Longhaul against pi's own compaction: what the model sees after a compaction (a new ~6k-token summary plus replayed old reasoning, against a state of up to about 7k tokens and room for work), a state that fits the same limit at compaction 1 and 90, an answer prepared ahead of the limit (opt-in), Lessons kept for the next session, and how each compaction works: code writes the facts, the model answers one checked diff, the next span starts clean](https://raw.githubusercontent.com/lobo235/pi-longhaul/main/.github/assets/infographic.png)
 
 **Keep a pi session working all night.** Longhaul is a compactor for [pi](https://github.com/earendil-works/pi)
 that carries your session forward instead of rewriting it: your rules stay in your own words, most of the state
-is written by code, the model's old reasoning is left behind, and a compaction takes seconds instead of a minute.
+is written by code, the model's old reasoning is left behind, and a compaction takes seconds instead of most of a minute.
 
 ```
 pi install npm:pi-longhaul
@@ -19,12 +19,11 @@ pi install npm:pi-longhaul
 
 | over 76 compactions in 6 sessions | Longhaul | pi's own |
 |---|---|---|
-| your standing rules still in force | **220 of 227** | 187 of 227 |
-| values the session needed again (timings, totals, ports) | **8 of 9** | 6 of 9 |
-| rules you withdrew, dropped | **32 of 33** | 31 of 33 |
+| your standing rules still in force | **227 of 227** | 189 of 227 |
+| values the session needed again (timings, totals, ports) | 8 of 9 | **9 of 9** |
 | the session's goal, kept | 76 of 76 | 76 of 76 |
-| time per compaction (median) | **10 s** | 54 s |
-| output tokens per compaction (mean) | **918** | 5,063 |
+| time per compaction (median) | **6 s** | 41 s |
+| output tokens per compaction (mean) | **343** | 6,787 |
 
 ## Why Longhaul
 
@@ -67,10 +66,10 @@ Longhaul answers each of these:
   and tree, and values the session learned are written by code from the transcript. The model is asked only for
   what code cannot know (rule labels, decisions and dead ends with their evidence, what is in progress and
   next) as one small JSON diff, and every quote and evidence id in it is checked before anything is accepted.
-  That is why a compaction takes seconds and a fifth of the output tokens.
-- **Small and bounded.** The state is rendered under fixed caps, about 3.4k tokens at most, however long the
-  session runs. The 90th compaction hands over a state the same size as the first, and the rest of the window
-  is left for work. The maintainer's longest session so far ran more than 90 compactions without a restart.
+  That is why a compaction takes seconds and about a twentieth of the output tokens.
+- **Small and bounded.** The state is rendered under fixed caps, about 7k tokens at most (less on a model with a small
+  context window), however long the session runs. The 90th compaction's state fits the same limit as the first, and
+  the room the old reasoning took is left for work. The maintainer's longest session so far ran more than 90 compactions without a restart.
 - **Nothing lost, only retired.** What no longer fits stays on the transcript, and the model fetches it back
   with `longhaul_recall`.
 - **Your conversation stays where you sent it.** The summarizer runs on the session's own model unless you
@@ -80,7 +79,8 @@ Longhaul answers each of these:
   choice to keep and show to the next session in that project (*Lessons*).
 
 Where pi's own compaction does better is measured too. Its wide summary names more identifiers read from source
-files, and when Longhaul takes over a session pi has already compacted, it keeps fewer of the values pi's
+files and kept one more of the nine values, and Longhaul still records some one-time requests as standing rules (7 messages
+in the 76 compactions). When Longhaul takes over a session pi has already compacted, it keeps fewer of the values pi's
 summary carried and drops fewer of the rules withdrawn before the switch. [docs/evaluation.md](docs/evaluation.md)
 has the method and every measure.
 

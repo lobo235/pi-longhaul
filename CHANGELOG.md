@@ -8,6 +8,20 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.8.1] - 2027-01-02
+
+### Changed
+
+- The benchmark was run again on v1.8.0, both sides on the same day and settings (docs/evaluation.md): 227 of 227 standing
+  rules in force against 189 for pi's own compaction, 6 s against 41 s, 343 output tokens against 6,787. pi kept 9 of 9
+  values against 8.
+- The infographic has fewer words in larger type, the new numbers, and a sign for preparing a compaction ahead.
+
+### Fixed
+
+- The README and the infographic still gave the state's old limit of about 3.4k tokens. Since v1.8.0 it is about 7k, and
+  less on a model with a small context window. No code changed.
+
 ## [v1.8.0] - 2027-01-01
 
 ### Added
