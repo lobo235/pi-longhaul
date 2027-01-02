@@ -23,6 +23,7 @@ import { api, createWarner } from "./pi-guard.ts";
 import { isNearLimit, PrepareAhead, type Ready } from "./prepare-ahead.ts";
 import { registerRecallTool } from "./recall-tool.ts";
 import { registerRememberTool } from "./remember-tool.ts";
+import { registerConfigureCommand, unconfiguredNotice } from "./configure-command.ts";
 import { registerReportCommand } from "./report-command.ts";
 import { selectCompactor, STATE_LOADED_ENV, stateLoadedMarker, stateStandsDown } from "./select.ts";
 import { sessionFields, tryRead, type SessionFields } from "./session.ts";
@@ -110,6 +111,7 @@ export default function compactionStateExtension(pi: ExtensionAPI, options?: { p
   if (loadLogPath === loadDefaultLog) privateLogDir(path.dirname(loadDefaultLog));
   if (loadLogPath) appendJsonl(loadLogPath, { event: "extension-loaded", piVersion, piVersionVerified: piStatus === "exact" ? true : piStatus === "line" ? "line" : false });
   registerReportCommand(pi, piStatus);
+  registerConfigureCommand(pi);
   // Load-time registrations are feature-detected: a pi that moved one of these would otherwise abort the whole
   // extension before any handler could speak (ADR 0009). A missing registrar is announced once and skipped.
   const guard = createWarner((message, level) => pendingWarnings.push([message, level ?? "warning"]));
@@ -123,7 +125,7 @@ export default function compactionStateExtension(pi: ExtensionAPI, options?: { p
   register("registerEntryRenderer", pi.registerEntryRenderer, LINE_ENTRY_TYPE, renderCompactionLine);
 
   const rt: Runtime = { pi, warned: new Set(), routeHealth: createRouteHealth(), ahead: new PrepareAhead(), piVersionNotice: unverifiedPiVersionNotice(piVersion, piCompat) ?? undefined };
-  pi.on("session_start", async (_event, ctx) => onSessionStart(rt, ctx));
+  pi.on("session_start", async (event, ctx) => onSessionStart(rt, event.reason, ctx));
   pi.on("context", async (event, ctx) => keptWindowContext(rt, event, ctx));
   pi.on("model_select", async (event, ctx) => {
     rt.ahead.discard();
@@ -177,7 +179,7 @@ function captureAnswers(rt: Runtime, details: unknown, ctx: ExtensionContext): v
   for (const event of events) rt.pi.appendEntry(EVENT_ENTRY_TYPE, { ...event, stateFormat: STATE_FORMAT });
 }
 
-function onSessionStart(rt: Runtime, ctx: ExtensionContext): void {
+function onSessionStart(rt: Runtime, reason: string, ctx: ExtensionContext): void {
   rt.warned.clear();
   rt.ahead.discard();
   rt.announcedCutoff = undefined;
@@ -194,6 +196,8 @@ function onSessionStart(rt: Runtime, ctx: ExtensionContext): void {
   if (warmNotice) ctx.ui.notify?.(warmNotice, "warning");
   warnUnusableRoots(rt, ctx, config);
   warnOnce(rt, ctx, "small-window", smallWindowNotice(ctx.model));
+  const unconfigured = reason === "startup" && ctx.mode === "tui" ? unconfiguredNotice() : undefined;
+  if (unconfigured) notifySafely(ctx, unconfigured, "info");
 }
 
 // Kept-window strip (kept-window.ts): the same messages lose their thinking on every request until the next

@@ -13,6 +13,12 @@ import { LINE_ENTRY_TYPE, readCompactionLine, renderCompactionLine } from "./com
 import { assistantEntry, chain, fakeCtx, fakePi, modelWith, NOT_RULES, textResponse, userEntry, withEnv } from "./test-support.ts";
 import { readPiCompat } from "./pi-compat.ts";
 
+/** Settings of its own, so no test here sees the developer's longhaul.json or, without one, the start reminder. */
+const AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "longhaul-agent-"));
+fs.writeFileSync(path.join(AGENT_DIR, "longhaul.json"), "{}");
+process.env.PI_CODING_AGENT_DIR = AGENT_DIR;
+test.after(() => fs.rmSync(AGENT_DIR, { recursive: true, force: true }));
+
 /** A pi this release lists, and one it cannot: so a notice test does not change with the pi that is installed. */
 const VERIFIED_PI = readPiCompat().verified.at(-1)!.pi;
 const UNVERIFIED_PI = "999.0.0";

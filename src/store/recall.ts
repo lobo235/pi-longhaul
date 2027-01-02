@@ -3,7 +3,7 @@
  * formats them. Text is the session's own transcript content, sanitised to one line. Retired and
  * lifted items stay reachable: the projection retires, the log never deletes.
  */
-import type { CommandRecord, ErrorRecord } from "../ledger/handoff.ts";
+import { isCommandRecord, isErrorRecord, type CommandRecord, type ErrorRecord } from "../ledger/handoff.ts";
 import type { Caps, StateEvent, StateLog } from "./events.ts";
 import { orderedFiles } from "../files-render.ts";
 import { oneLine } from "../one-line.ts";
@@ -20,7 +20,7 @@ export type RecallWhat = "span" | "commands" | "errors" | "decisions" | "dead-en
 
 export interface RecallQuery {
   what?: RecallWhat;
-  /** A span number for `span`, an ordinal for `message`, a substring (case-insensitive) otherwise. */
+  /** A span number for `span`, an ordinal for `message`, words to find (case-insensitive) otherwise. */
   query?: string;
   limit?: number;
 }
@@ -30,6 +30,8 @@ export interface RecallDeps {
   /** The live ledger (this span's), for commands and errors not yet in a span record. */
   ledger: { commands: CommandRecord[]; errors: ErrorRecord[] };
   messageText: (ordinal: string) => string | undefined;
+  /** The user's messages, oldest first, for a `message` query in words. */
+  messages?: ReadonlyArray<{ ordinal: string; text: string }>;
   caps: Caps;
   /** The latest compaction's carried file lists (carry.ts previousFileLists): the paths `## Files` may have cut. */
   files?: { readFiles: string[]; modifiedFiles: string[] };
@@ -45,6 +47,11 @@ export interface RecallHit {
 }
 
 export const RECALL_DEFAULT_LIMIT = 20;
+/** How many of the closest hits answer a query that nothing matches whole. */
+export const PARTIAL_HITS = 5;
+const MESSAGE_EXCERPT_CHARS = 300;
+/** Words of a query that count: each is looked for in every hit. */
+const MAX_WORDS = 32;
 
 
 /** One projection per recall call, however many kinds it lists (`all`). */
@@ -76,17 +83,19 @@ function itemHits(events: StateEvent[], kind: "decisions" | "dead-ends" | "corre
   });
 }
 
+type Ledgers = Pick<RecallDeps, "log" | "ledger">;
+
 /** Every ledger record ever seen: span records' slices first, then the live ledger, deduplicated by id (latest wins). */
-function allCommands(deps: RecallDeps): Array<CommandRecord & { span: number }> {
+export function allCommands(deps: Ledgers): Array<CommandRecord & { span: number }> {
   const byId = new Map<string, CommandRecord & { span: number }>();
-  for (const span of deps.log.spans) for (const record of span.record?.ledger.commands ?? []) byId.set(record.id, { ...record, span: span.span });
+  for (const span of deps.log.spans) for (const record of (span.record?.ledger.commands ?? []).filter(isCommandRecord)) byId.set(record.id, { ...record, span: span.span });
   for (const record of deps.ledger.commands) byId.set(record.id, { ...record, span: byId.get(record.id)?.span ?? deps.log.openSpan });
   return [...byId.values()];
 }
 
-function allErrors(deps: RecallDeps): Array<ErrorRecord & { span: number }> {
+export function allErrors(deps: Ledgers): Array<ErrorRecord & { span: number }> {
   const byId = new Map<string, ErrorRecord & { span: number }>();
-  for (const span of deps.log.spans) for (const record of span.record?.ledger.errors ?? []) byId.set(record.id, { ...record, span: span.span });
+  for (const span of deps.log.spans) for (const record of (span.record?.ledger.errors ?? []).filter(isErrorRecord)) byId.set(record.id, { ...record, span: span.span });
   for (const record of deps.ledger.errors) byId.set(record.id, { ...record, span: byId.get(record.id)?.span ?? deps.log.openSpan });
   return [...byId.values()];
 }
@@ -111,8 +120,8 @@ function spanHits(deps: RecallDeps, span: number): RecallHit[] {
   const events = deps.log.events.filter((event) => event.span === span);
   const head = spanHead(events.find((event): event is SpanClose => event.kind === "span.close"), span);
   const record = deps.log.spans.find((summary) => summary.span === span)?.record;
-  const commands = (record ? record.ledger.commands.map((c) => ({ ...c, span })) : allCommands(deps).filter((c) => c.span === span)).map(commandHit);
-  const errors = (record ? record.ledger.errors.map((e) => ({ ...e, span })) : allErrors(deps).filter((e) => e.span === span)).map(errorHit);
+  const commands = (record ? record.ledger.commands.filter(isCommandRecord).map((c) => ({ ...c, span })) : allCommands(deps).filter((c) => c.span === span)).map(commandHit);
+  const errors = (record ? record.ledger.errors.filter(isErrorRecord).map((e) => ({ ...e, span })) : allErrors(deps).filter((e) => e.span === span)).map(errorHit);
   const lifted = liftedKeys(deps);
   return [head, ...commands, ...errors, ...itemHits(events, "corrections", lifted), ...itemHits(events, "decisions", lifted), ...itemHits(events, "dead-ends", lifted)];
 }
@@ -123,6 +132,8 @@ function spanHeads(deps: RecallDeps): RecallHit[] {
   return deps.log.spans.map((summary) => spanHead(closes.get(summary.span), summary.span));
 }
 
+const isOrdinal = (query: string | undefined): query is string => /^[uq]\d+$/.test(query ?? "");
+
 function hitsFor(what: RecallWhat, deps: RecallDeps, query: string | undefined): RecallHit[] {
   switch (what) {
     case "span": return query && /^\d+$/.test(query) ? spanHits(deps, Number(query)) : spanHeads(deps);
@@ -130,19 +141,46 @@ function hitsFor(what: RecallWhat, deps: RecallDeps, query: string | undefined):
     case "errors": return allErrors(deps).map(errorHit);
     case "decisions": case "dead-ends": case "corrections": return itemHits(deps.log.events, what, liftedKeys(deps));
     case "message": {
-      const text = query ? deps.messageText(query) : undefined;
-      return text === undefined ? [] : [{ kind: "message", ref: query!, text: sanitize(text) }];
+      if (!isOrdinal(query)) return [...(deps.messages ?? [])].reverse().map(({ ordinal, text }) => ({ kind: "message", ref: ordinal, text: `${ordinal} ${sanitize(text)}` }));
+      const text = deps.messageText(query);
+      return text === undefined ? [] : [{ kind: "message", ref: query, text: sanitize(text) }];
     }
     case "files": return fileHits(deps);
     case "all": return (["span", "commands", "errors", "corrections", "decisions", "dead-ends", "files"] as const).flatMap((kind) => hitsFor(kind, deps, undefined));
   }
 }
 
-export function recall(query: RecallQuery, deps: RecallDeps): { hits: RecallHit[]; total: number } {
+/** The hits holding the whole phrase, else every word of it, else the closest few: a word in few hits counts for more. */
+function search(hits: RecallHit[], query: string): { hits: RecallHit[]; partial?: true } {
+  const phrase = query.trim().toLowerCase();
+  const texts = hits.map((hit) => hit.text.toLowerCase());
+  const holding = (wanted: string[]) => hits.filter((_, index) => wanted.every((word) => texts[index].includes(word)));
+  const exact = holding([phrase]);
+  const words = [...new Set(phrase.split(/\s+/))].slice(0, MAX_WORDS);
+  if (exact.length > 0 || words.length < 2) return { hits: exact };
+  const all = holding(words);
+  if (all.length > 0) return { hits: all };
+  const weights = words.map((word) => 1 / Math.max(1, texts.filter((text) => text.includes(word)).length));
+  const scored = hits.map((hit, index) => ({ hit, index, score: words.reduce((sum, word, at) => sum + (texts[index].includes(word) ? weights[at] : 0), 0) }));
+  return { hits: scored.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score || b.index - a.index).slice(0, PARTIAL_HITS).map(({ hit }) => hit), partial: true };
+}
+
+/** A message found by its words shows where they are; its ordinal gives the whole text. */
+function excerptAt(hit: RecallHit, query: string): RecallHit {
+  if (hit.text.length <= MESSAGE_EXCERPT_CHARS) return hit;
+  const text = hit.text.toLowerCase();
+  const found = [query.trim().toLowerCase(), ...query.toLowerCase().split(/\s+/).filter(Boolean)].map((word) => text.indexOf(word)).find((at) => at >= 0) ?? 0;
+  const start = Math.max(hit.ref.length + 1, found - MESSAGE_EXCERPT_CHARS / 3);
+  return { ...hit, text: `${hit.ref} ${start > hit.ref.length + 1 ? "…" : ""}${hit.text.slice(start, start + MESSAGE_EXCERPT_CHARS)}…` };
+}
+
+export function recall(query: RecallQuery, deps: RecallDeps): { hits: RecallHit[]; total: number; partial?: true } {
   const what = query.what ?? "all";
   const raw = hitsFor(what, deps, query.query);
-  const needle = query.query?.toLowerCase();
-  const filtered = needle && what !== "span" && what !== "message" ? raw.filter((hit) => hit.text.toLowerCase().includes(needle)) : raw;
+  const asked = query.query?.trim() ?? "";
+  const byWords = what !== "span" && !(what === "message" && isOrdinal(query.query));
+  const found: ReturnType<typeof search> = byWords && asked !== "" ? search(raw, asked) : { hits: raw };
   const limit = Math.max(1, Math.min(query.limit ?? RECALL_DEFAULT_LIMIT, 200));
-  return { hits: filtered.slice(0, limit), total: filtered.length };
+  const hits = found.hits.slice(0, limit);
+  return { hits: what === "message" && byWords ? hits.map((hit) => excerptAt(hit, asked)) : hits, total: found.hits.length, ...(found.partial && hits.length > 0 ? { partial: true as const } : {}) };
 }

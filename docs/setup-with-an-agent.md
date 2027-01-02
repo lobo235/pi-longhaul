@@ -109,8 +109,8 @@ Do not ask about the other keys. Defaults are deliberate.
 
 ## Step 3: Write `longhaul.json`
 
-Build the file from the answers. Include only keys whose answer differs from the default. If none do, write
-nothing and say so. If the file exists, back it up and merge into it rather than replacing other keys. Show the
+Build the file from the answers. Include only keys whose answer differs from the default. If none do and there is no
+file yet, offer to write `{}`: Longhaul reminds the person of `/longhaul-configure` at every start until the file exists. If the file exists, back it up and merge into it rather than replacing other keys. Show the
 diff, wait for a yes, write it, then check it parses:
 
 ```bash
@@ -159,5 +159,5 @@ Tell the person what changed, where the backups are, and how to undo each change
   turn, no restart);
 - restore a backup: copy the `.bak-…` file back.
 
-Mention that `/longhaul-report` produces a privacy-safe digest for bug reports, and that the README's
+Mention that `/longhaul-configure` changes the main settings later, that `/longhaul-report` produces a privacy-safe digest for bug reports, and that the README's
 *Configuration* section explains every key you did not touch.

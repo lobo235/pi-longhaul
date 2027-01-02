@@ -245,3 +245,9 @@ test("recallOutput gives no output for an id one message repeats (SEC-007)", () 
     assert.equal(recallOutput(branch, ledger, { ref: record.id }).kind, "refused", `${job}: the result could be either call's`);
   }
 });
+
+test("recallOutput C<n>: a rerun with no result yet does not hide the output of the run before it", () => {
+  const branch = session([assistantEntry("a3", "Once more.", [{ name: "bash", arguments: { command: "npm test" } }])]);
+  const result = recallFrom(branch, "C1");
+  assert.ok(result.kind === "output" && result.text.startsWith("second run"));
+});

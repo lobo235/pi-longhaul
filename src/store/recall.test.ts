@@ -69,3 +69,22 @@ test("recall: what a span record wrote with a credential in it comes back with t
   }
   assert.equal(recall({ what: "decisions", query: hex.slice(0, 12) }, deps).total, 0, "a search for the value finds nothing");
 });
+
+test("recall: the whole phrase first, then every word in any order, then the closest few, marked partial (table)", () => {
+  const command = (id: string, text: string) => ({ id, command: text, runs: 1, lastExitCode: 0, failedThenSucceeded: false, lastSeenPass: 1 });
+  const commands = [command("C1", "npm test -- parser"), command("C2", "npm run build"), command("C3", "pytest tests/gear.py -k ratio"), command("C4", "parser test npm"), ...Array.from({ length: 8 }, (_, i) => command(`C${i + 5}`, `git log ${i}`))];
+  const deps: RecallDeps = { log: logOf(), ledger: { commands, errors: [] }, messageText: () => undefined, caps: DEFAULT_CAPS };
+  const cases: Array<[string, string, string[], boolean]> = [
+    ["the phrase wins over scattered words", "npm test", ["C1"], false],
+    ["every word, any order", "parser npm", ["C1", "C4"], false],
+    ["the rarer word ranks first", "git ratio sweep", ["C3", "C12", "C11", "C10", "C9"], true],
+    ["one missing word is no partial match", "nothere", [], false],
+    ["blank is a listing, not a search", "  ", commands.map((record) => record.id), false],
+  ];
+  for (const [name, query, refs, partial] of cases) {
+    const result = recall({ what: "commands", query }, deps);
+    assert.deepEqual(result.hits.map((hit) => hit.ref), refs, name);
+    assert.equal(result.partial === true, partial, name);
+    assert.equal(result.total, refs.length, name);
+  }
+});

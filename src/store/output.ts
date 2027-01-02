@@ -9,7 +9,7 @@
  */
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
-import { containsSecret, normalizeCommand, REDACTED_COMMAND, redactCommand } from "../ledger/handoff-commands.ts";
+import { containsSecret, isoOf, normalizeCommand, REDACTED_COMMAND, redactCommand } from "../ledger/handoff-commands.ts";
 import type { CommandRecord, ErrorRecord } from "../ledger/handoff.ts";
 import { splitCredentialLines } from "../learned-secrets.ts";
 import { toolRunText } from "../ledger/handoff-observe.ts";
@@ -22,10 +22,14 @@ export type OutputRecall =
   | { kind: "refused"; reason: string };
 
 
+const timeOf = (message: Rec) => isoOf(typeof message.timestamp === "number" ? message.timestamp : undefined);
+
 interface Run {
   /** The command, or a tool call as the ledger records it; none for pi's file tools. */
   command?: string;
   output: string;
+  /** When its result landed: what CommandRecord.lastRanAt is taken from. */
+  at?: string;
   /** Not bash: only such a run can be the source of an error with no source command. */
   tool?: true;
 }
@@ -59,15 +63,35 @@ function runsOf(branch: SessionEntry[]): Run[] {
       // A bash result whose command cannot be resolved is no answer at all, never a "non-bash" one (security.md T3).
       if (call === null || (message.toolName === "bash" && call?.command === undefined)) continue;
       if (call !== undefined && call.name !== message.toolName) continue; // an id reused by another tool answers neither
-      runs.push({ command: call?.command, output: textOf(message.content), ...(call === undefined || call.tool ? { tool: true as const } : {}) });
+      runs.push({ command: call?.command, output: textOf(message.content), at: timeOf(message), ...(call === undefined || call.tool ? { tool: true as const } : {}) });
     } else if (message.role === "bashExecution" && typeof message.command === "string" && !message.excludeFromContext) {
-      runs.push({ command: message.command, output: typeof message.output === "string" ? message.output : "" });
+      runs.push({ command: message.command, output: typeof message.output === "string" ? message.output : "", at: timeOf(message) });
     }
   }
   return runs;
 }
 
 const sameCommand = (run: Run, command: string) => run.command !== undefined && normalizeCommand(redactCommand(run.command)) === normalizeCommand(command);
+/** The shortest text a span record can cut a command to (config.ts commandChars): anything shorter was never cut. */
+const MIN_CUT_CHARS = 40;
+/**
+ * The run behind a command record: the newest with its text and its recorded run time. A record's text may be cut, by
+ * the ledger's budget ("...", handoff.ts) or by the span record (bare, cold.ts), and commands can share a long
+ * beginning, so a cut one needs the time and a single match. With no run of that time (a rerun that never finished, or
+ * a record without one) the newest run of its text answers, unless a longer command here begins the same.
+ */
+function runOf(runs: Run[], record: CommandRecord): Run | undefined {
+  const same = runs.filter((run) => recallable(run) && sameCommand(run, record.command));
+  const kept = normalizeCommand(record.truncated ? record.command.replace(/\.\.\.$/, "") : record.command);
+  const alike = kept.length < MIN_CUT_CHARS ? [] : runs.filter((run) => run.command !== undefined && normalizeCommand(run.command).startsWith(kept) && !sameCommand(run, record.command));
+  if (record.lastRanAt !== undefined) {
+    const whole = same.filter((run) => run.at === record.lastRanAt).at(-1);
+    if (whole) return whole;
+    const cut = alike.filter((run) => run.at === record.lastRanAt);
+    if (cut.length > 0) return cut.length === 1 && recallable(cut[0]) ? cut[0] : undefined;
+  }
+  return alike.length === 0 ? same.at(-1) : undefined;
+}
 /** A run whose command carried a secret is never an answer, whichever id led to it (security.md T3). */
 const recallable = (run: Run) => run.command === undefined || (run.command !== REDACTED_COMMAND && !containsSecret(run.command));
 
@@ -124,7 +148,7 @@ function page(ref: string, command: string | undefined, output: string, offset: 
 
 function commandOutput(runs: Run[], record: CommandRecord, offset: number): OutputRecall {
   if (record.command === REDACTED_COMMAND) return { kind: "refused", reason: `${record.id}'s command carried a secret, so the ledger keeps neither its text nor its output.` };
-  const run = [...runs].reverse().find((candidate) => recallable(candidate) && sameCommand(candidate, record.command));
+  const run = runOf(runs, record);
   return run ? page(record.id, record.command, run.output, offset) : { kind: "refused", reason: `${record.id} has no output on this branch (it ran on another branch, or its result was never recorded).` };
 }
 

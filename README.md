@@ -13,6 +13,7 @@ pi install npm:pi-longhaul
 > Or set it up with your agent: tell it *"Read
 > https://raw.githubusercontent.com/lobo235/pi-longhaul/main/docs/setup-with-an-agent.md and follow it."*
 > It checks your setup read-only, asks one question at a time, and changes nothing without showing you the diff.
+> Already installed? `/longhaul-configure` has menus for the main settings, with no model call.
 
 **Against pi's own compaction**, on the same sessions, the same local 27B reasoning model and the same settings
 ([docs/evaluation.md](docs/evaluation.md)):
@@ -215,11 +216,13 @@ Longhaul registers two tools in every session.
 | `dead-end` | `text` (+ `evidence`) | an approach abandoned, and why |
 | `done-when` | `quote` | your acceptance criterion |
 
-A quote must be at least 12 characters of one of your messages, word for word.
+A quote must be at least 12 characters of one of your messages, word for word. A decision or dead end whose `evidence`
+names nothing in the session is kept without it, and the agent is told; a Lesson's evidence must check out.
 
 **`longhaul_recall`** answers from this session's own record: a span (`span 3`), commands, errors, decisions,
 dead ends, corrections, one of your messages (`u12`), the files list, or the exact output of a command or
-error (`output C12`, paged). Credential-shaped lines in output are replaced by a marker.
+error (`output C12`, paged). A search looks for the whole phrase, then for every word in any order, then shows up to five
+hits that hold some of the words, marked as partial. Credential-shaped lines in output are replaced by a marker.
 
 The two tools add about 4,200 characters to every request (their schemas and their prompt guidelines), roughly
 1,100 tokens depending on the tokenizer.
@@ -422,6 +425,12 @@ still goes out, for a listener written before the question, and the model is tol
 `true` is the listener's word only: one that answers `true` can still drop the Lesson later.
 
 ## Configuration
+
+`/longhaul-configure` opens pi's own menus for the three settings whose right answer depends on you: preparing
+compactions in the background, which model summarizes (with the providers and folders that may use it), and Lessons. It makes no
+model call, shows the change before it saves, keeps every other key, and leaves a copy of the old file next to the new one.
+Until there is a `longhaul.json`, pi shows one line about the command each time it starts in a terminal; choosing *Keep the
+defaults* saves an empty file and ends that.
 
 Everything is optional. Configuration lives in `longhaul.json` in pi's agent dir (`~/.pi/agent/longhaul.json`,
 or under `PI_CODING_AGENT_DIR`), is read again at every compaction (no restart needed; the one exception is
@@ -648,7 +657,7 @@ Longhaul follows [Semantic Versioning](https://semver.org). The contract is:
 
 - the `longhaul.json` keys and their meanings;
 - the environment variables `PI_COMPACTOR`, `PI_COMPACT_STATE_*` and `PI_COMPACTOR_STATE_LOADED`;
-- the `/longhaul-report` command;
+- the `/longhaul-report` and `/longhaul-configure` commands;
 - the tool names `longhaul_remember` and `longhaul_recall` and their parameters;
 - the persisted entries (`compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
   `compaction-state.lesson`, the compaction details), including that an older transcript can still be resumed;
