@@ -48,7 +48,10 @@ When pi is about to compact and Longhaul is selected (`PI_COMPACTOR` unset, empt
    - in a `/skill:<name>` message only the words typed after the skill are quotable, never the skill's text pi
      expanded into the message (a pasted skill once became six rules); the message list shows it as
      `[/skill:<name>] <your words>`;
-   - an evidence id the ledger does not know is dropped, and the decision or dead end it backed is kept;
+   - a dead end must say what was tried, why it failed and what is used instead; one without all three, one that was
+     only a slip (a typo, an edit that matched nothing, a port in use) and one that names a command which later succeeded as
+     it was are left out;
+   - an evidence id the ledger does not know is dropped, and the decision it backed is kept;
    - shape slips that say nothing about content (`null` for an absent optional, an omitted empty list) are
      normalized before the schema check, and every list and item is bounded by the schema.
 4. **Close.** The accepted events get their sequence numbers, the span closes with one work-log line and the
@@ -60,6 +63,19 @@ When pi is about to compact and Longhaul is selected (`PI_COMPACTOR` unset, empt
    compaction. It is appended one event-loop turn later, because pi draws its own compaction block when the
    compaction ends and the line belongs under it. pi never sends a custom entry to the model; a reader of the
    transcript may ignore it.
+
+**Preparing ahead** (`prepareAhead`, off by default). After a turn that brings the context within 16,000 tokens of pi's
+limit (a fifth of the usable window when that is less), Longhaul runs the whole pass in the background for its model
+calls alone and keeps the answers, in memory. At the compaction the pass runs again from step 1 over the branch as it
+is then, cut where the background pass cut, and each question that is the same gets the kept answer instead of a call.
+Two questions are the same when the model, the instructions, the user's messages and the conversation are; the state
+and what was remembered since may differ, and the answer is checked against the state as it is now. A question with no
+kept answer goes to the model. The answer is not used, and pi's own cut is, after a model change, a move in the session
+tree, a context edit or another compaction; for a `/compact` with instructions; when a request overflowed the context;
+when more than 32,000 tokens came since (less on a small window); or when the background pass got no usable answer. One background
+pass runs at a time, and the end of the session stops it. pi does not export the function that picks the cut, so
+Longhaul follows it, and a test holds the two together (`src/preparation.test.ts`). See
+[ADR 0011](adr/0011-prepare-the-answer-not-the-compaction.md).
 
 **Taking over from another compactor.** When the newest compaction on the branch was not Longhaul's (pi's own,
 or another extension's), its summary goes into the prompt, head and tail, and the model is asked to carry
@@ -87,8 +103,19 @@ the state already judged everything before them, so a rule it had lifted or name
 again. A span that closed narrative-less or with a chunk missing judged none or only some of its messages, so
 they are offered.
 
-**When the diff fails.** A format defect the model can fix is retried once with a note (an answer that parsed is
-kept while the retry runs). A lift refused because its rule was replaced is a question, not a defect: when the last
+**What the model reads and writes.** The conversation is shown with everything you and the agent said whole, each tool
+result cut to its first and last 300 characters, and each tool-call argument to its first 600 and last 200: code reads
+the full output itself for commands, exit codes, errors, files and Learned values. The answer holds only what the span
+adds. The request is named by its message and code copies the words. A span cut inside a long turn tells the model which
+message that turn belongs to, so values from it can be cited.
+
+**When the diff fails.** Code repairs what it can without the model: a number given as text, a decision given as a
+plain string, a list past its bound. An item it cannot repair costs that item, not the answer. An answer that still
+cannot be read is asked for again in full. In a readable answer only the user's rules are worth a second call (a
+missing or unusable label, a misquoted rule, a lift that names no rule): that call repeats the same prompt, so a
+prefix cache serves it, and asks for the failed entries alone. Code puts them into the kept answer, ignores anything
+else in the reply, and checks the merged answer again as a whole. A refused objective, value, decision or dead end is
+dropped without a call. A lift refused because its rule was replaced is a question, not a defect: when the last
 answer first raises it, the model gets one more call to answer it, once per chunk, rather than losing the lift. A
 rule label whose rule would pass the lift check against an earlier rule still in force is asked about once the
 chunk's answer is settled, never in a retry note. Only the user's own words count: the text judged is what the rule
@@ -161,7 +188,9 @@ messages in the log; `PI_COMPACT_STATE_DEBUG_STACK=1` adds stack traces.
 | `event` | when | says |
 |---|---|---|
 | `extension-loaded` | pi loads Longhaul (at startup and on a reload) | `piVersion`, `piVersionVerified` (`true` for an exact verified version, `"line"` for a verified release line, `false`) |
-| `compaction` | a pass finished | `span`, `tokensBefore`, `summaryChars`, `narrative` (kind, calls, accepted, dropped, usage, timings, and `reasoning`: the level asked for when the model cannot turn reasoning off), `route`, `capFit` (the work-log lines, decisions and dead ends retired to fit the hard cap, and `condensedCorrections`), `world`, `carried`, `durationMs` |
+| `compaction` | a pass finished | `span`, `tokensBefore`, `summaryChars`, `narrative` (kind, calls, accepted, dropped, usage, timings, `reasoning`: the level asked for when the model cannot turn reasoning off, and `attempts`: for each call its verdict, the paths and codes of what was wrong, what a follow-up asked for, tokens and time), `route`, `capFit` (the work-log lines, decisions and dead ends retired to fit the hard cap, and `condensedCorrections`), `world`, `carried`, `durationMs` |
+| `prepared-ahead` | the background pass of `prepareAhead` finished | `tokensBefore`, `outcome`, `reason`, `verdicts` (one per call), `calls`, `usage`, `durationMs`. The `compaction` record that follows has `preparedAhead`: `used`, `waitedMs` and `ageMs`, or the `reason` it was not used |
+| `prepare-ahead-failed` | the background pass could not start or threw; the compaction then runs as usual | `errorClass`, `error` |
 | `compacted` | pi wrote the compaction entry | `fromExtension` (was the summary Longhaul's?), `reason`, `span`, `summaryChars`, `tokensBefore` |
 | `compact-failed` | pi reported the compaction failed | `reason`, `span` |
 | `kept-window-strip` | old reasoning was first left out of a new kept window | `cutoff`, `strippedBlocks`, `strippedChars`, `contextMessages` |

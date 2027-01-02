@@ -118,7 +118,7 @@ const LONG_HEX = 20;
 const isNamedByContext = (token: string) => isRandomLooking(token) && !(/^[0-9a-f]+$/i.test(token) && token.length < LONG_HEX);
 
 /** `token` without the trailing `marks`. A loop, not `/[.!?]+$/`: that regex retries from every mark of a long run (quadratic, security.md T4). */
-function withoutTrailing(token: string, marks: string): string {
+export function withoutTrailing(token: string, marks: string): string {
   let end = token.length;
   while (end > 0 && marks.includes(token[end - 1])) end--;
   return token.slice(0, end);

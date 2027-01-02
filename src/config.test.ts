@@ -119,3 +119,17 @@ test("config.example.json lists the defaults the code uses, so copying it change
   assert.deepEqual(raw.narrativePolicy, policy);
   assert.equal(raw.narrativeMode, "single");
 });
+
+test("capsFor: the default bundle limit is at most a tenth of the model's window, never under the old 13,500, and a limit the user set is kept", () => {
+  const of = (config: unknown, contextWindow?: number) => resolveStateConfig(() => JSON.stringify(config), contextWindow).caps;
+  assert.deepEqual([undefined, 1_000_000, 163_840, 70_000, 40_000, 32_000, 8_000].map((window) => of({}, window).hardChars), [28_000, 28_000, 28_000, 28_000, 16_000, 13_500, 13_500]);
+  assert.equal(of({ caps: { hardChars: 64_000 } }, 32_000).hardChars, 64_000);
+  const small = of({}, 32_000);
+  assert.deepEqual([small.filesChars, small.learnedChars], [2_500, 1_500], "a small bundle keeps the small sections");
+  assert.deepEqual([of({}).filesChars, of({}).learnedChars], [10_000, 5_000]);
+  assert.equal(of({ caps: { filesChars: 0 } }, 32_000).filesChars, 0);
+  for (const hardChars of [13_500, 6000]) {
+    const own = of({ caps: { hardChars } }, 1_000_000);
+    assert.deepEqual([own.hardChars, own.filesChars, own.learnedChars], [hardChars, 2_500, 1_500], "sections follow a lower limit the user set, or they would push the decisions out");
+  }
+});

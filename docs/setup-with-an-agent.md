@@ -91,6 +91,20 @@ Skip every question the detection made irrelevant. Recommended answers are marke
    Recommend the default (`single`) first, and `"narrativeMode": "turns"` only if compactions log `fallback`
    or a narrative-less pass often; it makes more calls.
 
+7. **Always, on an install or when `prepareAhead` is not in `longhaul.json` yet:** "Prepare compactions in the background,
+   so you hardly wait for them?" Explain it in plain words before they choose: shortly before the context is full,
+   Longhaul asks the summarizer while the agent goes on working, and the compaction then uses that answer. Nothing said
+   in between is lost. The price is that the agent and the summarizer run at the same time, and that an answer which
+   goes unused (they switch models, go back in the session tree or quit just before the limit) costs a
+   summarizer call, now and then more than one. What to recommend depends on how the model of question 3 is served (the session's own model when no route is
+   set):
+   - a hosted API paid by a subscription or cheap per token: yes;
+   - an expensive per-token API: say what one call costs them and let them choose;
+   - a local server: ask how many requests it serves at once (llama.cpp `--parallel`, Ollama `OLLAMA_NUM_PARALLEL`;
+     vLLM and SGLang batch by themselves). Two or more: yes. One, or they do not know: no, since the two requests would
+     wait for each other.
+   On a yes, add `"prepareAhead": true` in step 3. Without a clear yes, leave it out: off is the default.
+
 Do not ask about the other keys. Defaults are deliberate.
 
 ## Step 3: Write `longhaul.json`
@@ -141,6 +155,8 @@ Tell the person what changed, where the backups are, and how to undo each change
 
 - remove Longhaul: `pi remove npm:pi-longhaul`;
 - turn it off for one shell: `PI_COMPACTOR=pi`;
+- stop preparing compactions in the background: remove `"prepareAhead"` from `longhaul.json` (read again at every
+  turn, no restart);
 - restore a backup: copy the `.bak-…` file back.
 
 Mention that `/longhaul-report` produces a privacy-safe digest for bug reports, and that the README's

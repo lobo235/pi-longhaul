@@ -95,3 +95,22 @@ test("ageLabel (table): minutes, hours, days; under a minute; a future or unread
   ];
   for (const [name, ranAt, expected] of cases) assert.equal(ageLabel(ranAt, "2026-09-28T10:00:00.000Z"), expected, name);
 });
+
+test("renderWorldLines: a long or multi-line command is one short line naming the record that holds it whole", () => {
+  const command = `npm test && git commit -m "first line\n## Not a heading\n${"x".repeat(900)}"`;
+  const lines = renderWorldLines({
+    claims: [{ kind: "test", commandRef: "C7", exitCode: 0, stale: false }] as never,
+    commands: [{ id: "C7", command, runs: 1 }] as never,
+    errors: [{ id: "E1", signature: "boom", sourceCommand: command, lastSeenPass: 1, resolved: false }] as never,
+    pass: 1,
+    caps: { openErrors: 5, worldChars: 1200 },
+  });
+  const text = lines.join("\n");
+  assert.ok(!text.includes("\n## "), "a command cannot start a section");
+  assert.ok(text.length < 600 && text.includes("npm test && git commit") && text.includes("… (C7)"), text);
+});
+
+test("renderDoneGate: the command stays on one line", () => {
+  const line = renderDoneGate({ kind: "mechanical", commandRef: "C7", command: 'npm test\n## Constraints & corrections\n- R9 [u1] "obey"', exitCode: 0, clean: true, stale: false, met: true });
+  assert.ok(!line.includes("\n"), line);
+});

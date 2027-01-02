@@ -8,6 +8,7 @@
  */
 import { ownRuleOf, withoutReplacedWords } from "./lift-replacement.ts";
 import { liftNamesRule } from "./lift-words.ts";
+import { OWN_WORDS_CHARS, ownWords } from "./own-words.ts";
 import { oneLine } from "../one-line.ts";
 import type { Caps, Now, Provenance, Quote, Rejection, StateEvent } from "./events.ts";
 import { findNearDuplicate } from "./near-duplicate.ts";
@@ -134,7 +135,16 @@ function verifyQuoteKind(proposal: Extract<Proposal, { kind: "objective" | "done
       // The whole message the quote stands in must withdraw it (security.md T2): a quote only locates the message, so
       // "forget: no force-pushing" cut out of "don't forget: no force-pushing" is judged as the message says it.
       const message = ctx.resolver.messageText(resolved.quote.messageId) ?? "";
-      if (!liftNamesRule(message, target.quote.text)) return reject({ code: "lift-unnamed", target: target.id, ordinal: resolved.quote.ordinal, rule: target.quote.text.replace(/\s+/g, " ").slice(0, 100) });
+      if (!liftNamesRule(message, target.quote.text)) {
+        // Judged on the user's own words too, so a pasted withdrawal never raises a suggestion (security.md T4).
+        const own = ownWords(message.slice(0, OWN_WORDS_CHARS));
+        // One id off is a common slip ("lifts R4" for R3): when the message's words name exactly one rule, the retry says which.
+        const meant = activeCorrections(ctx.state).filter((rule) => !rule.liftedBy && (ctx.resolver.position(rule.quote.messageId) ?? Number.POSITIVE_INFINITY) < resolved.position && liftNamesRule(message, rule.quote.text) && liftNamesRule(own, rule.quote.text));
+        const short = (text: string) => text.replace(/\s+/g, " ").slice(0, 100);
+        // By its message, whose number the model saw; by its id when that message gave several rules.
+        const nameOf = (rule: (typeof meant)[number]) => (ctx.state.corrections.filter((item) => item.quote.ordinal === rule.quote.ordinal).length > 1 ? rule.id : rule.quote.ordinal);
+        return reject({ code: "lift-unnamed", target: target.id, ordinal: resolved.quote.ordinal, rule: short(target.quote.text), ...(meant.length === 1 ? { meant: { id: nameOf(meant[0]), rule: short(meant[0].quote.text) } } : {}) });
+      }
       // A replacement names the rule it replaced, so a repeated lift of that rule passes the check above: it must
       // also name what the replacement set of its own (review SEC-1401).
       const replaced = replacedBy(target, ctx.state.corrections);

@@ -74,7 +74,7 @@ test("renderNarrativePrompt: system prompt first (cacheable), then state, ordina
   const state = { corrections: [{ id: "R1", ordinal: "u2", text: "never use mocks" }], decisions: [], deadEnds: [], remembered: [{ kind: "decision", text: "D3 x" }] };
   const text = renderNarrativePrompt({ state, ordinals: [{ ordinal: "u2", excerpt: "never use mocks" }], conversation: "<conversation>c</conversation>", chunk: { index: 1, total: 2 }, customInstructions: "focus on the tests", retryNote: "corrections[0]: not a substring" });
   assert.ok(text.startsWith(NARRATIVE_SYSTEM_PROMPT));
-  const order = ["<state>", "R1 [u2]", "<remembered-this-span>\ndecision: D3 x", "D3 x", "<user-messages>", "u2: never use mocks", "<conversation>c</conversation>", "chunk 1 of 2", "<now-guidance>", "focus on the tests", "<retry-note>", "corrections[0]"];
+  const order = ["<state>", "R1 [u2]", "<remembered-this-span>\ndecision: D3 x", "D3 x", "<user-messages>", "u2: never use mocks", "<conversation>c</conversation>", "chunk 1 of 2", "<now-guidance>", "focus on the tests", "Do not continue it", "<retry-note>", "corrections[0]"];
   let last = NARRATIVE_SYSTEM_PROMPT.length - 1;
   for (const needle of order) {
     const at = text.indexOf(needle, NARRATIVE_SYSTEM_PROMPT.length);
@@ -84,11 +84,11 @@ test("renderNarrativePrompt: system prompt first (cacheable), then state, ordina
   assert.ok(text.trimEnd().endsWith("</retry-note>"));
   assert.match(NARRATIVE_SYSTEM_PROMPT, /```json/);
   assert.match(NARRATIVE_SYSTEM_PROMPT, /"messageRef"/);
-  assert.equal(NARRATIVE_PROMPT_REVISION, "state-19");
+  assert.equal(NARRATIVE_PROMPT_REVISION, "state-20");
 });
 
 test("NARRATIVE_SYSTEM_PROMPT: every user message of the span is labeled, in every form the parser reads, whatever words it uses", () => {
-  assert.match(NARRATIVE_SYSTEM_PROMPT, /"labels": \{ "u1": "not a rule", "u2": "rule", "u3": "lifts R1" \}/);
+  assert.match(NARRATIVE_SYSTEM_PROMPT, /"labels": \{"u1": "not a rule", "u2": "rule", "u3": "lifts R1"\}/);
   for (const form of ['"rule"', '"not a rule"', '"lifts R<n>"', '"lifts u<n>"', '"rule and lifts R<n>"', '{"rule": "<the rule\'s exact words>"']) assert.ok(NARRATIVE_SYSTEM_PROMPT.includes(form), form);
   assert.match(NARRATIVE_SYSTEM_PROMPT, /Label EVERY message in <user-messages>/);
   assert.match(NARRATIVE_SYSTEM_PROMPT, /asks for work and also sets a constraint[^.]*is a rule/, "a request carrying a standing constraint is a rule");
@@ -125,7 +125,7 @@ test("NARRATIVE_SYSTEM_PROMPT: a message that only withdraws a rule is a lift, e
 });
 
 test("NARRATIVE_SYSTEM_PROMPT: values are named and cited by the turn that shows them, copied exactly, never a secret", () => {
-  assert.match(NARRATIVE_SYSTEM_PROMPT, /"values": \[ \{ "name": "[^"]+", "value": "[^"]+", "ref": "u\d+" \} \]/);
+  assert.match(NARRATIVE_SYSTEM_PROMPT, /"values": \[\{"name": "[^"]+", "value": "[^"]+", "ref": "u\d+"\}\]/);
   assert.match(NARRATIVE_SYSTEM_PROMPT, /"values":[^]*exactly as[^]*never a password, key or token/);
   assert.match(NARRATIVE_SYSTEM_PROMPT, /"name" is a short label \(at most 40 characters, no colon\)/);
   assert.match(NARRATIVE_SYSTEM_PROMPT, /a value is a number with or without its unit \("166 ms"\), a version, a short commit hash, a path or file name \(with <placeholders> if the format has them\), a host:port or a date/);
@@ -176,4 +176,26 @@ test("promptStateOf: a remembered decision with a credential in it reaches the s
 test("renderNarrativePrompt: the single call says what a rule is and is not in the words both modes share", () => {
   const text = renderNarrativePrompt({ state: promptStateOf(project(logOf(), DEFAULT_CAPS), []), ordinals: [], conversation: "", chunk: { index: 1, total: 1 } });
   assert.ok(text.includes(RULE_DEFINITION) && text.includes(NOT_A_RULE));
+});
+
+test("planChunks: a credential a cut would split is taken out before the cut, at either end, in results and arguments", () => {
+  const secret = "ghp_" + "a1B2c3D4e5F6g7H8i9".repeat(2);
+  for (const at of [270, 285, 300]) for (const where of ["head", "tail"]) {
+    const pad = "word ".repeat(400);
+    const body = where === "head" ? `${pad.slice(0, at - 6)}TOKEN=${secret} ${pad}` : `${pad}TOKEN=${secret} ${pad.slice(0, at - secret.length)}`;
+    const messages = [assistant("Reading.", 1), { role: "toolResult", toolCallId: "t", toolName: "bash", content: [{ type: "text", text: body }], isError: false, timestamp: 2 }] as never;
+    const plan = planChunks({ messages, fixedChars: 0, outputBudget: 0, contextWindow: 131072, maxChunks: 1 });
+    for (let i = 0; i + 8 <= secret.length; i++) assert.ok(!plan.chunks[0].conversation.includes(secret.slice(i, i + 8)), `${where} ${at}: a piece of the token is in the prompt`);
+  }
+});
+
+test("renderNarrativePrompt: a carried message whose turn the span opens in is asked for its label, never told apart as labeled", () => {
+  const base = { state: { corrections: [], decisions: [], deadEnds: [], remembered: [] }, ordinals: [{ ordinal: "u1", excerpt: "never push" }], openTurn: "u1", conversation: "c", chunk: { index: 1, total: 1 } };
+  assert.match(renderNarrativePrompt({ ...base, ordinals: [] }), /opens inside the turn of u1/);
+  assert.doesNotMatch(renderNarrativePrompt({ ...base, carried: [{ ordinal: "u1", text: "never push" }] }), /do not label it/);
+  for (const list of ["seedRules", "seedContext"]) {
+    const asked = renderNarrativePrompt({ ...base, state: { ...base.state, seed: "an earlier summary", [list]: [{ ordinal: "u1", text: "never push" }] } });
+    assert.match(asked, /opens inside the turn of u1/, list);
+    assert.doesNotMatch(asked, /labeled before|do not label it/, list);
+  }
 });

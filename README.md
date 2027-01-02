@@ -183,7 +183,7 @@ When pi decides to compact, Longhaul:
 2. **Folds the state so far** from the entries on the transcript.
 3. **Asks the model for a diff** in one call (split into chunks only when the span is very large), and
    verifies it: a correction must quote one of your messages, an evidence id must exist, every list is
-   bounded. A format slip is retried once with a note.
+   bounded. Code repairs small format slips; only an unreadable answer or a failed rule costs a second call.
 4. **Closes the span**: the accepted events, one work-log line, and the World at that moment, written to the
    transcript beside pi's compaction entry. The rendered state becomes the text pi keeps.
 
@@ -490,16 +490,43 @@ output. The set left out is fixed until the next compaction, so a prompt cache k
 Some APIs (Anthropic's among them) require the reasoning of an in-progress tool turn to be sent back intact.
 With `"strip"` on such an API, the active tool turn is always left whole.
 
+### Preparing a compaction ahead
+
+| key | default | what it does |
+|---|---|---|
+| `prepareAhead` | `false` | `true`: ask the summarizer in the background shortly before the context is full, so the compaction itself is nearly instant |
+
+**What it does.** A compaction normally stops the agent while the summarizer answers: seconds on a fast model, a minute
+or more on a slow local one. With `prepareAhead`, Longhaul asks the same question about 16,000 tokens before pi's limit
+(later than that on a small context window), while the agent goes on working. When pi compacts,
+the answer is there. Everything since then, such as a new rule, an edit or a test run, stays in the conversation word
+for word, and the next compaction records it. The git state, the running tasks and what the agent was told to remember
+are read at the compaction itself. If the answer is not ready yet, the compaction waits for it; if it failed or no
+longer fits, the compaction asks anew, as it does without this key.
+
+**What it costs.** The summarizer's call, usually one, whenever a prepared answer is not used: you changed the model, moved in the
+session tree, ran `/compact` with instructions, or ended the session shortly before the limit. The agent and the
+summarizer also run at the same time.
+
+**Turn it on** when compactions make you wait and your model serves two requests at once: a hosted API, or a local
+server with two or more parallel slots (llama.cpp `--parallel 2`, vLLM). **Leave it off** on a local server with one
+slot: the two requests wait for each other, or push each other's prompt out of the cache. It works in the default
+`single` mode only.
+
+```json
+{ "prepareAhead": true }
+```
+
 ### Other keys
 
 | key | default | what it does |
 |---|---|---|
-| `caps` | `hardChars` 13500, … | the rendered state's hard cap and per-section caps; `filesChars` 0 lists only counts, `learnedChars` 0 drops Learned values |
+| `caps` | `hardChars` 28000, … | the rendered state's hard cap and per-section caps; `filesChars` 0 lists only counts, `learnedChars` 0 drops Learned values. Left unset, the state takes at most about a tenth of the model's context window: under 70,000 tokens `hardChars`, `filesChars` and `learnedChars` shrink, to 13500, 2500 and 1500 at the least. A value you set is used as it is; with a lower `hardChars` of your own, the two sections shrink with it. |
 | `claimPatterns` | `npm test`, `go test`, `pytest`, `cargo test`, `make lint`, … | leading-token patterns that turn a command into a World claim (`last test:`). A list of `{"pattern", "kind"}` with `kind` one of `test`, `build`, `lint`, `custom`. It replaces the defaults rather than adding to them, and one invalid entry discards the whole list in favour of the defaults. |
 | `rememberPerSpan` | 10 | accepted `longhaul_remember` writes per span |
 | `lessons` | `enabled` false, `perSession` 5 | Lessons (*Tools*): on only for `true`; at most `perSession` new Lessons and as many changes to Lessons per session, 1 to 50 |
 | `nearDuplicateThreshold` | 0.8 | word overlap at or above which a new item counts as a duplicate |
-| `narrativePolicy` | `fixableRetries` 1, `maxChunks` 4, `outputTokens` 3000, `timeoutMs` 30 min | how hard the diff call tries: retries per format slip, chunks for a very large span, the answer's output budget, the per-request timeout |
+| `narrativePolicy` | `fixableRetries` 1, `maxChunks` 4, `outputTokens` 3000, `timeoutMs` 30 min | how hard the diff call tries: second calls for an unreadable answer or a failed rule, chunks for a very large span, the answer's output budget, the per-request timeout |
 | `narrativeMode` | `single` | `turns` asks for one section per turn in a continuing conversation, with checks between turns. Opt-in, for models that struggle with one large diff or skip your corrections in it; more calls, not gated by the release tests. Its tuning block, `narrativeTurns`, is experimental and not part of the versioning contract. |
 | `routeFailureThreshold`, `routeCooldownMs`, `routeMaxRetries` | 1, 30 min, 0 | a breaker on the summarizer route: after a failure the session's own model answers for the cool-down |
 | `coldSliceCaps` | 200 / 50 / 300 | command and error records kept per span record |
@@ -518,13 +545,15 @@ With `"strip"` on such an API, the active tool turn is always left whole.
 ## Cost
 
 A compaction usually makes **one** model call: the diff for the span, on the session's model (or the route).
-A format slip costs one retry, and a span too large for one call is split into chunks. The worst case at the
+An unreadable answer costs one full retry, a failed rule one short follow-up, and a span too large for one call is split into chunks. The worst case at the
 defaults is 4 chunks × 2 attempts = **8 answers**, plus one per chunk when the last answer is first refused for a lift
 aimed at a rule that was since replaced, and one more per chunk when the settled answer has a rule label that may
 replace an earlier rule (at most 16). Two keys bound it: `narrativePolicy.maxChunks` and
 `narrativePolicy.fixableRetries`. Each answer's request is also retried up to twice, with backoff, on a transient
 transport or provider error (as pi does for its own call), and when a route fails, that answer is asked of the
 session's own model once more. pi's own compaction makes one or two calls, so the typical case is level.
+
+With `prepareAhead` on, a prepared answer that goes unused costs its call on top (*Preparing a compaction ahead*).
 
 Each call sends the compacted span (re-encoded compactly) plus the current state, and asks for a short answer.
 [docs/evaluation.md](docs/evaluation.md) reports measured prompt and output tokens per compaction for

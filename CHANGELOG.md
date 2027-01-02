@@ -8,6 +8,64 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.8.0] - 2027-01-01
+
+### Added
+
+- `prepareAhead` (off by default): shortly before the context is full, Longhaul asks the summarizer in the background,
+  so the compaction itself hardly waits. What happened since stays word for word in the conversation, and the next
+  compaction records it. An answer that goes unused costs its call, usually one, and a local server with a single slot
+  should leave it off (README *Preparing a compaction ahead*). The agent-assisted setup asks about it and explains it.
+  The log gains `prepared-ahead` and `prepare-ahead-failed` events and a `preparedAhead` field on `compaction`.
+- The `compaction` log record lists each model call under `narrative.attempts`: its verdict, the paths and codes of
+  what was wrong, what a follow-up asked for, tokens and time. Never message text.
+
+### Changed
+
+- Fewer compactions need a second model call. A refused objective, value, decision or dead end is dropped instead of
+  asked about again; only an unreadable answer or a failed rule (a label, a quoted rule, a lift) costs a second call.
+- The second call for a failed rule asks for the failed entries alone and merges them into the first answer, which is
+  then checked again as a whole. Before, the model wrote the whole answer a second time.
+- The summarizer reads less: a tool result is shown with its first and last 300 characters and a tool-call argument with
+  its first 600 and last 200, where before a result was shown with its first 2,000 and an argument whole. What you and
+  the agent said stays whole. Code still reads the full output for commands, errors, files and Learned values.
+- The summarizer writes less: only what the span adds, a narrative of at most 120 words, and the request named by its
+  message, whose words code copies.
+- The state may take up to 28,000 characters (13,500 before), on a model with a context window under 70,000 tokens
+  about a tenth of it. The room goes to files and learned values: on 80 real compactions the values a session went on
+  to use again were there 127 times out of 177, against 96 before. A `caps` value you set is used as it is, and with a
+  lower `hardChars` of your own the two sections stay small.
+- Learned values without a name fill the room the named ones leave, with no limit of ten.
+- A dead end records what was tried, why it failed and what is used instead. One without all three, and one that was
+  only a slip (a typo, an edit that matched nothing, a command that worked when run again), is no longer recorded.
+- At the hard cap, decisions and dead ends are retired together by age. Before, every decision went before the first
+  dead end, so a long session could show ten dead ends and no decision.
+- World shows at most 160 characters of a command, on one line, with the id that recalls it whole.
+
+### Fixed
+
+- An answer whose JSON object is closed too early, is split in two, or has a key in single quotes or a raw line break
+  in a string is repaired by code and no longer costs a second call.
+- One malformed item (a number where text belongs, an over-long reference, a decision given as a plain string) no
+  longer throws the whole answer away.
+- The prompt ends by saying that the conversation is over and only the state is wanted, so a small model no longer
+  carries on the conversation in place of an answer.
+- A compaction that cuts a long turn in the middle can name values from it. Before, every value the model named from
+  before the span's first user message was refused.
+- A request that is still the session's opening one is no longer shown as moved from itself.
+- A request the model misquotes, or gives with a done-when nobody wrote, is still recorded, in your own words.
+- A long rule the model copies from the state together with its cut marker is recorded whole, in the user's words.
+- A withdrawal the model aims at the wrong rule is asked about again with the rule the user's words name, where before
+  the follow-up led the model to drop it and the withdrawn rule stayed in force.
+- A condition on the task at hand ("port the loader to async, and the old callers must still work") is less often
+  recorded as a standing rule.
+
+### Security
+
+- Credentials are taken out of a message, tool result or call argument before it is shortened for the summarizer, so
+  a cut can no longer leave half of one that the later scrub does not recognize. What the summarizer writes is cut
+  between words for the same reason.
+
 ## [v1.7.11] - 2026-12-26
 
 ### Changed

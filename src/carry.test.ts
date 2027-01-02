@@ -52,8 +52,25 @@ test("carryFileOps: a carried build-tree path is removed by the harm rules and r
 });
 
 test("narrativeTraceOf: counts from the outcome", () => {
-  const trace = narrativeTraceOf({ kind: "diff", events: [{} as never, {} as never], rejected: [{ chunk: 1, path: "p", rejection: { code: "empty" }, final: true }], routeHealth: createRouteHealth(), usage: { ...EMPTY_PASS_USAGE, input: 5, output: 6, reasoning: 0, calls: 2 }, calls: [{ chunk: 1, attempt: 1, verdict: "diff", fieldErrors: [], dropped: 0, rescued: 0, retries: 0, errors: [], durationMs: 1 }, { chunk: 1, attempt: 2, verdict: "diff", fieldErrors: [], dropped: 1, rescued: 1, retries: 0, errors: [], durationMs: 1 }], missingChunks: [], timings: { prepareMs: 1, callsMs: 2, validateMs: 3, totalMs: 6 }, model: "example-cloud/x" });
+  const { attempts, ...trace } = narrativeTraceOf({ kind: "diff", events: [{} as never, {} as never], rejected: [{ chunk: 1, path: "p", rejection: { code: "empty" }, final: true }], routeHealth: createRouteHealth(), usage: { ...EMPTY_PASS_USAGE, input: 5, output: 6, reasoning: 0, calls: 2 }, calls: [{ chunk: 1, attempt: 1, verdict: "diff", fieldErrors: [], dropped: 0, rescued: 0, retries: 0, errors: [], durationMs: 1 }, { chunk: 1, attempt: 2, verdict: "diff", fieldErrors: [], dropped: 1, rescued: 1, retries: 0, errors: [], durationMs: 1 }], missingChunks: [], timings: { prepareMs: 1, callsMs: 2, validateMs: 3, totalMs: 6 }, model: "example-cloud/x" });
   assert.deepEqual(trace, { kind: "diff", reason: undefined, model: "example-cloud/x", calls: 2, accepted: 2, dropped: 1, rescued: 1, missingChunks: [], usage: { ...EMPTY_PASS_USAGE, input: 5, output: 6, reasoning: 0, calls: 2 }, timings: { prepareMs: 1, callsMs: 2, validateMs: 3, totalMs: 6 } });
+  assert.equal(attempts?.length, 2);
+});
+
+test("narrativeTraceOf: each call is traced by codes, paths and numbers, never by content", () => {
+  const call = { chunk: 1, attempt: 1, dropped: 0, rescued: 0, retries: 0, durationMs: 9 };
+  const calls = [
+    { ...call, verdict: "schema" as const, fieldErrors: [], errors: ["/now: must be object; /narrative: must have SECRETWORD", "Unexpected token SECRETWORD"] },
+    { ...call, verdict: "invalid-json" as const, fieldErrors: [], errors: ["Unexpected token 'S', \"/a: SECRETWORD\" is not valid JSON"] },
+    { ...call, verdict: "diff" as const, fieldErrors: ["labels: unlabelled"], errors: [], fix: "answered" as const, usage: { input: 3, output: 4, reasoning: 0, cacheRead: 5, cost: 0 } as never },
+  ];
+  const trace = narrativeTraceOf({ kind: "diff", events: [], rejected: [], routeHealth: createRouteHealth(), usage: { ...EMPTY_PASS_USAGE }, calls, missingChunks: [], timings: { prepareMs: 1, callsMs: 2, validateMs: 3, totalMs: 6 } });
+  assert.deepEqual(trace.attempts, [
+    { chunk: 1, verdict: "schema", problems: ["/now", "/narrative"], ms: 9 },
+    { chunk: 1, verdict: "invalid-json", ms: 9 },
+    { chunk: 1, verdict: "diff", problems: ["labels: unlabelled"], asked: "rules", uncached: 3, cached: 5, output: 4, ms: 9 },
+  ]);
+  assert.ok(!JSON.stringify(trace).includes("SECRETWORD"));
 });
 
 test("narrativeTraceOf: the earlier rules the model called one-offs are traced by id, so a dropped earlier rule is explainable", () => {

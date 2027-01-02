@@ -10,7 +10,6 @@
  * reductions in fitFirstChunk to apply.
  */
 import type { Message } from "@earendil-works/pi-ai";
-import { serializeConversation } from "@earendil-works/pi-coding-agent";
 
 /**
  * Chars per provider-reported input token. Calibrated on 26 recorded compactions joined with
@@ -43,6 +42,15 @@ export const TEXT_CAP: Cap = { head: 3000, tail: 1000 };
  */
 export const TOOL_RESULT_CAP: Cap = { head: 1500, tail: 500 };
 
+/**
+ * What the normal path shows of a tool call and its result. On real sessions results were 78 % of the prompt, and code
+ * already records from them what the state needs: commands, exit codes, errors, files, values. The summarizer needs how
+ * each step started and ended, so a result keeps its first lines and its last ones, where a test run reports.
+ */
+export const STEP_RESULT_CAP: Cap = { head: 300, tail: 300 };
+export const STEP_ARGUMENT_CAP: Cap = { head: 600, tail: 200 };
+const WHOLE: Cap = { head: Number.MAX_SAFE_INTEGER, tail: 0 };
+
 export function estimatePromptTokens(chars: number): number {
   return Math.ceil(chars / CHARS_PER_TOKEN);
 }
@@ -73,6 +81,9 @@ export function elideMiddle(text: string, cap: Cap): string {
   return `${text.slice(0, cap.head)}\n\n[... ${elided} characters elided ...]\n\n${text.slice(text.length - cap.tail)}`;
 }
 
+/** What takes the span's credentials out of a text before it is cut: half of one would no longer be recognized (security.md T3). */
+export type Redact = (text: string) => string;
+
 /** pi-ai contentText, mirrored: pi-ai is not resolvable outside pi's extension loader. */
 function contentText(content: string | Array<{ type: string; text?: string; thinking?: string }>, separator: string): string {
   if (typeof content === "string") return content;
@@ -84,42 +95,43 @@ function contentText(content: string | Array<{ type: string; text?: string; thin
 
 /**
  * pi's serializeConversation format (dist/core/compaction/utils.js), with every text part elided
- * past its cap. Used only when the normal serialization does not fit, so the normal path stays
- * byte-identical to pi's.
+ * past its cap.
  */
-export function serializeConversationCapped(messages: Message[], text: Cap = TEXT_CAP, toolResult: Cap = TOOL_RESULT_CAP): string {
+export function serializeConversationCapped(messages: Message[], text: Cap = TEXT_CAP, toolResult: Cap = TOOL_RESULT_CAP, argument: Cap = text, redact: Redact = (whole) => whole): string {
+  const cut = (whole: string, cap: Cap) => (whole.length <= cap.head + cap.tail ? whole : elideMiddle(redact(whole), cap));
   const parts: string[] = [];
   for (const msg of messages) {
     if (msg.role === "user") {
-      const content = elideMiddle(contentText(msg.content, ""), text);
+      const content = cut(contentText(msg.content, ""), text);
       if (content) parts.push(`[User]: ${content}`);
     } else if (msg.role === "assistant") {
       const thinking: string[] = [];
       const toolCalls: string[] = [];
       for (const block of msg.content) {
         if (block.type === "thinking") {
-          thinking.push(elideMiddle(block.thinking, text));
+          thinking.push(cut(block.thinking, text));
         } else if (block.type === "toolCall") {
           const argsStr = Object.entries(block.arguments)
-            .map(([k, v]) => `${k}=${JSON.stringify(typeof v === "string" ? elideMiddle(v, text) : v)}`)
+            .map(([k, v]) => `${k}=${typeof v === "string" ? JSON.stringify(cut(v, argument)) : cut(JSON.stringify(v) ?? "", argument)}`)
             .join(", ");
           toolCalls.push(`${block.name}(${argsStr})`);
         }
       }
       if (thinking.length > 0) parts.push(`[Assistant thinking]: ${thinking.join("\n")}`);
       if (msg.content.some((block) => block.type === "text")) {
-        parts.push(`[Assistant]: ${elideMiddle(contentText(msg.content, "\n"), text)}`);
+        parts.push(`[Assistant]: ${cut(contentText(msg.content, "\n"), text)}`);
       }
       if (toolCalls.length > 0) parts.push(`[Assistant tool calls]: ${toolCalls.join("; ")}`);
     } else if (msg.role === "toolResult") {
       const content = contentText(msg.content, "");
-      if (content) parts.push(`[Tool result]: ${elideMiddle(content, toolResult)}`);
+      if (content) parts.push(`[Tool result]: ${cut(content, toolResult)}`);
     }
   }
   return parts.join("\n\n");
 }
 
 export interface FitFirstChunkInput {
+  redact?: Redact;
   /** LLM messages, thinking already stripped. */
   messages: Message[];
   /** Chars of everything in the prompt that is not the conversation: system prompt, instructions, carried summary, wrappers. */
@@ -138,18 +150,19 @@ export interface FitStep {
 
 /**
  * The next summarizer call's conversation text, applying reductions only as far as needed:
- *   1. pi's own serialization, when it fits;
- *   2. the capped serialization (TEXT_CAP / TOOL_RESULT_CAP) of every message, when that fits;
+ *   1. what was said whole, tool calls and results shortened (STEP_ARGUMENT_CAP / STEP_RESULT_CAP), when it fits;
+ *   2. with what was said capped too (TEXT_CAP), when that fits;
  *   3. the capped serialization of the largest prefix that fits, leaving the rest for the next
  *      call (the caller carries this call's summary into it as <previous-summary>).
  * Returns undefined when not even one capped message fits -- the caller then tries a model with
  * a larger window. Thinking blocks are stripped upstream (prepare.ts) before any of this.
  */
-export function fitFirstChunk({ messages, fixedChars, outputBudget, contextWindow }: FitFirstChunkInput): FitStep | undefined {
+export function fitFirstChunk({ messages, fixedChars, outputBudget, contextWindow, redact }: FitFirstChunkInput): FitStep | undefined {
   const limit = conversationCharsThatFit(fixedChars, outputBudget, contextWindow);
-  const full = serializeConversation(messages);
+  const full = serializeConversationCapped(messages, WHOLE, STEP_RESULT_CAP, STEP_ARGUMENT_CAP, redact);
   if (full.length <= limit) return { conversation: full, messageCount: messages.length, capped: false };
-  const capped = serializeConversationCapped(messages);
+  const shortened = (some: Message[]) => serializeConversationCapped(some, TEXT_CAP, STEP_RESULT_CAP, STEP_ARGUMENT_CAP, redact);
+  const capped = shortened(messages);
   if (capped.length <= limit) return { conversation: capped, messageCount: messages.length, capped: true };
   // Serialized size is monotonic in the prefix length, so binary-search the largest prefix that fits.
   let best = 0;
@@ -157,7 +170,7 @@ export function fitFirstChunk({ messages, fixedChars, outputBudget, contextWindo
   let high = messages.length - 1;
   while (low <= high) {
     const mid = (low + high) >> 1;
-    if (serializeConversationCapped(messages.slice(0, mid)).length <= limit) {
+    if (shortened(messages.slice(0, mid)).length <= limit) {
       best = mid;
       low = mid + 1;
     } else {
@@ -165,7 +178,7 @@ export function fitFirstChunk({ messages, fixedChars, outputBudget, contextWindo
     }
   }
   if (best === 0) return undefined;
-  return { conversation: serializeConversationCapped(messages.slice(0, best)), messageCount: best, capped: true };
+  return { conversation: shortened(messages.slice(0, best)), messageCount: best, capped: true };
 }
 
 /**

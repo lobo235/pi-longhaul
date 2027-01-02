@@ -76,7 +76,7 @@ test("now: replaces Now; open errors with nothing in progress, and an empty resu
   assert.deepEqual(judgeAnswer(nowSection, now(), facts(), ctx).events.map((event) => event.kind), ["now.set"]);
   const idle = judgeAnswer(nowSection, now({ inProgress: [], resume: "" }), facts({ openErrorIds: ["E1"] }), ctx);
   assert.deepEqual(idle.complaints.map((complaint) => complaint.check), ["now.open-errors", "now.resume"]);
-  const malformed = judgeAnswer(nowSection, '{"now": {"inProgress": "x"}}', facts(), ctx);
+  const malformed = judgeAnswer(nowSection, '{"now": "x"}', facts(), ctx);
   assert.equal(malformed.complaints[0].check, "now.parse");
 });
 

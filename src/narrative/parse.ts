@@ -3,7 +3,8 @@
  * the retry ladder's vocabulary: empty, truncated and invalid-json retry
  * the same prompt; wrong-type and schema retry with the field errors in a note.
  */
-import { checkNarrativeDiff, NOW_ITEM_CHARS, NOW_ITEMS, REF_CHARS, type NarrativeDiff, type NotADiffReason } from "./types.ts";
+import { normalizeDiffShape, type Loose } from "./salvage.ts";
+import { checkNarrativeDiff, type NarrativeDiff, type NotADiffReason } from "./types.ts";
 
 export type ParseResult = { ok: true; diff: NarrativeDiff; prose: string } | { ok: false; reason: NotADiffReason; detail: string };
 
@@ -185,16 +186,76 @@ function withoutTrailingCommas(json: string): string {
   return out;
 }
 
+const SINGLE_QUOTED_KEY_RE = /'(\w+)'(?=\s*:)/y;
+
+/**
+ * An answer whose outer object ends too early, with its other keys after it: `{..}, "now": {..}}` loses the early
+ * brace, `{..}{..}` becomes one object. A key in single quotes gets double ones, and a raw line break in a string is escaped. Seen on a local model in 3 of 14
+ * answers, each of which cost a full second call.
+ */
+function asOneObject(json: string): string {
+  let out = "";
+  let inString = false;
+  let depth = 0;
+  for (let i = 0; i < json.length; i++) {
+    const ch = json[i];
+    if (inString) {
+      if (ch === "\\") { out += ch + (json[i + 1] ?? ""); i++; continue; }
+      if (ch < " ") { out += "\\n"; continue; }
+      if (ch === "\"") inString = false;
+    } else if (ch === "\"") inString = true;
+    else if (ch === "'") {
+      SINGLE_QUOTED_KEY_RE.lastIndex = i;
+      const key = SINGLE_QUOTED_KEY_RE.exec(json);
+      if (key) { out += `"${key[1]}"`; i += key[0].length - 1; continue; }
+    } else if (ch === "{" || ch === "[") depth++;
+    else if ((ch === "}" || ch === "]") && --depth === 0 && ch === "}") {
+      const at = skipSpace(json, i + 1);
+      const goesOn = json[at] === "," && /["']/.test(json[skipSpace(json, at + 1)] ?? "");
+      if (goesOn || json[at] === "{") {
+        depth = 1;
+        if (!goesOn) { out += ","; i = at; }
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 /** The repairs to try, cheapest first; each is kept only when it is what makes the candidate parse. */
 function repairsOf(json: string): string[] {
   const escaped = escapeInnerQuotes(json);
-  const bases = [json, escaped, withoutTrailingCommas(json), withoutTrailingCommas(escaped)];
+  const bases = [json, escaped, withoutTrailingCommas(json), withoutTrailingCommas(escaped), asOneObject(json), asOneObject(escaped)];
   return [...bases, ...bases.map(closedOuter).filter((candidate): candidate is string => candidate !== undefined)];
+}
+
+/** Whether joining kept the first part as it was: a complete answer takes nothing from what follows it, and no key is given twice. */
+function onlyAdds(first: string, joined: string): boolean {
+  if (!parses(first)) return true;
+  const [head, all] = [JSON.parse(first), JSON.parse(joined)] as Array<Record<string, unknown>>;
+  if (Object.hasOwn(head, "narrative") && Object.hasOwn(head, "now")) return false;
+  return Object.keys(head).every((key) => JSON.stringify(head[key]) === JSON.stringify(all[key]));
 }
 
 /** The candidate as written when it parses, else the first repair that parses, else as written. */
 function repaired(json: string): string {
-  return parses(json) ? json : (repairsOf(json).find(parses) ?? json);
+  if (parses(json)) return json;
+  const fixed = repairsOf(json).find(parses);
+  const first = outermostObject(json);
+  return fixed && (!first || onlyAdds(json.slice(first.start, first.end), fixed)) ? fixed : json;
+}
+
+/** The bare object of an answer that goes on after its outer brace, when joining the parts is what makes one object. */
+function joinedObject(text: string): { json: string; prose: string } | undefined {
+  const start = text.indexOf("{");
+  const first = outermostObject(text);
+  if (!first || !/[,{]/.test(text[skipSpace(text, first.end)] ?? "")) return undefined;
+  const joined = asOneObject(text.slice(start));
+  const whole = outermostObject(joined);
+  const json = whole && joined.slice(whole.start, whole.end);
+  if (!json || !parses(json) || !onlyAdds(text.slice(first.start, first.end), json)) return undefined;
+  return { json, prose: (text.slice(0, start) + joined.slice(whole.end)).trim() };
 }
 
 /**
@@ -206,6 +267,8 @@ export function extractJsonCandidate(answer: string): { json: string; prose: str
   const text = answer.length > ANSWER_SCAN_CHARS ? answer.slice(0, ANSWER_SCAN_CHARS) : answer;
   const fence = firstFence(text);
   if (fence) return { json: repaired(fence.body.trim()), prose: (text.slice(0, fence.start) + text.slice(fence.end)).trim() };
+  const joined = joinedObject(text);
+  if (joined) return joined;
   const span = outermostObject(text);
   if (span) return { json: repaired(text.slice(span.start, span.end)), prose: (text.slice(0, span.start) + text.slice(span.end)).trim() };
   const start = text.indexOf("{");
@@ -223,45 +286,6 @@ export function extractJsonCandidate(answer: string): { json: string; prose: str
   } catch {
     return undefined;
   }
-}
-
-type Loose = Record<string, unknown>;
-const isObject = (value: unknown): value is Loose => typeof value === "object" && value !== null && !Array.isArray(value);
-const clip = (value: unknown): unknown => (typeof value === "string" && value.length > NOW_ITEM_CHARS ? `${value.slice(0, NOW_ITEM_CHARS - 1)}…` : value);
-const listOf = (value: unknown): unknown => (value === undefined || value === null ? [] : value);
-
-function withoutBadEvidence(item: unknown): unknown {
-  if (!isObject(item)) return item;
-  const { evidence, ...rest } = item;
-  return typeof evidence === "string" && evidence.length > 0 && evidence.length <= REF_CHARS ? item : rest;
-}
-
-function normalizedNow(now: unknown): unknown {
-  if (!isObject(now)) return now;
-  const list = (value: unknown) => (Array.isArray(value) ? value.slice(0, NOW_ITEMS).map(clip) : listOf(value));
-  return { ...now, inProgress: list(now.inProgress), next: list(now.next), blocked: list(now.blocked), resume: clip(now.resume ?? "") };
-}
-
-/**
- * Shape slips a model makes that say nothing about the content -- null for an absent optional, an
- * omitted empty list, a resume line or evidence pointer past its bound -- are folded into the
- * schema here, so the schema rejects only answers that are actually wrong. The bounds stay the
- * schema's own: a clipped Now item is still at most NOW_ITEM_CHARS (security.md T2).
- */
-export function normalizeDiffShape(value: Loose): Loose {
-  const out: Loose = { ...value };
-  for (const key of ["corrections", "lifts", "decisions", "deadEnds"]) out[key] = listOf(out[key]);
-  for (const key of ["decisions", "deadEnds"]) if (Array.isArray(out[key])) out[key] = (out[key] as unknown[]).map(withoutBadEvidence);
-  if (out.objective === null) delete out.objective;
-  if (isObject(out.objective) && out.objective.doneWhen === null) {
-    const { doneWhen: _dropped, ...objective } = out.objective;
-    out.objective = objective;
-  }
-  out.now = normalizedNow(out.now);
-  // Labels in any other shape are dropped, not the answer: validation then asks for them by ordinal.
-  if (out.labels !== undefined && !isObject(out.labels)) delete out.labels;
-  if (out.values === null) delete out.values;
-  return out;
 }
 
 function describeType(value: unknown): string {

@@ -68,9 +68,58 @@ test("runNarrativeCall: a fixable field error is retried once with the note; the
   assert.equal(outcome.kind, "diff");
   assert.ok(outcome.events.some((event) => event.kind === "correction.add"));
   assert.equal(prompts.length, 2);
-  assert.match(prompts[1], /<retry-note>[\s\S]*corrections\[0\]/);
+  assert.match(prompts[1], /<rule-fix>[\s\S]*corrections\[0\]/);
   assert.equal(outcome.calls[1].rescued, 1);
   assert.deepEqual(outcome.rejected, []);
+});
+
+test("runNarrativeCall: the request is named by its message and code copies the user's words, also when the model misquotes them or invents a done-when", async () => {
+  const whole = "Build the state compactor and keep the ledger modules as they are";
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ messageRef: "u1" }, whole],
+    [{ messageRef: "u1", text: "Build something nobody asked for" }, whole],
+    [{ messageRef: "u1", text: "Build the state compactor" }, "Build the state compactor"],
+    [{ messageRef: "u1", doneWhen: { messageRef: "u1", text: "when everybody is happy" } }, whole],
+  ];
+  for (const [objective, words] of cases) {
+    const call = scripted(async () => answer(diff({ objective })));
+    const outcome = await runNarrativeCall(input(), { call, sleep: noSleep });
+    const set = outcome.events.find((event) => event.kind === "objective.set");
+    assert.equal(set?.kind === "objective.set" && set.quote.text, words);
+    assert.equal(set?.kind === "objective.set" && set.doneWhen, undefined);
+    assert.deepEqual([call.calls(), outcome.rejected.length], [1, 0]);
+  }
+});
+
+test("runNarrativeCall: a refused objective or value is dropped without a second call; only a rule is worth one", async () => {
+  const call = scripted(async () => answer(diff({ objective: { messageRef: "u9", text: "Build something nobody asked for" }, values: [{ name: "port", value: "8123", ref: "u1" }] })));
+  const outcome = await runNarrativeCall(input(), { call, sleep: noSleep });
+  assert.equal(call.calls(), 1);
+  assert.equal(outcome.kind, "diff");
+  assert.deepEqual(outcome.rejected.map((item) => [item.path, item.rejection.code, item.final]), [["objective", "unknown-ref", true], ["values[0]", "value-not-in-turn", true]]);
+  assert.deepEqual(outcome.events.map((event) => event.kind), ["decision.add", "now.set"]);
+});
+
+test("runNarrativeCall: the second call asks for the failed rules only; the reply is merged into the first answer and checked as a whole", async () => {
+  const first = diff({ labels: { u1: "not a rule" }, corrections: [{ messageRef: "u2", text: "never use MOCKS anywhere" }] });
+  const prompts: string[] = [];
+  const reply = '{"labels": {"u2": "rule", "u1": "rule"}, "corrections": [], "narrative": "rewritten"}';
+  const call = { complete: async (_m: unknown, context: unknown) => { prompts.push((context as { messages: Array<{ content: string }> }).messages[0].content); return (prompts.length === 1 ? answer(first) : answer(reply)) as never; } };
+  const outcome = await runNarrativeCall(input(), { call, sleep: noSleep });
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts[1].startsWith(prompts[0].trimEnd()), "the first prompt is repeated, so a prefix cache serves it");
+  assert.match(prompts[1], /<rule-fix>[\s\S]*labels: [\s\S]*u2[\s\S]*<\/rule-fix>/);
+  assert.equal(outcome.narrative, "did the thing", "what was not asked about is not replaced");
+  assert.deepEqual(outcome.events.flatMap((event) => (event.kind === "correction.add" ? [event.quote.ordinal] : [])), ["u2"], "u1 was not asked about, so its label stands");
+  assert.deepEqual(outcome.rejected, []);
+  assert.equal(outcome.calls[1].fix, "answered");
+});
+
+test("runNarrativeCall: a rule copied with the state's cut marker on it is the user's whole message: no second call", async () => {
+  const call = scripted(async () => answer(diff({ corrections: [{ messageRef: "u2", text: "never use mocks in these tests… (longhaul_recall message u2)" }] })));
+  const outcome = await runNarrativeCall(input(), { call, sleep: noSleep });
+  assert.equal(call.calls(), 1);
+  assert.deepEqual(outcome.events.flatMap((event) => (event.kind === "correction.add" ? [event.quote.text] : [])), ["never use mocks in these tests, fakes only"]);
 });
 
 test("runNarrativeCall: a retried diff costs both calls; usage sums tokens, cache and the priced cost of each", async () => {
@@ -115,7 +164,8 @@ test("runNarrativeCall: a retry that does not parse keeps the earlier answer tha
   assert.deepEqual(outcome.rejected.map((item) => [item.path, item.rejection.code, item.final]), [["corrections[0]", "not-substring", true]]);
   assert.equal(outcome.calls[1].verdict, "schema");
   assert.deepEqual(outcome.calls.map((trace) => trace.dropped), [1, 0], "the drop is counted on the answer that was used");
-  assert.match(outcome.calls[1].errors.join(" "), /narrative/, "a parse failure records its detail");
+  assert.match(outcome.calls[1].errors.join(" "), /answered none of the rule errors/, "an unreadable reply records why");
+  assert.equal(outcome.calls[1].fix, "unreadable");
 });
 
 test("runNarrativeCall: a routed transport failure falls back to the session model once and opens the breaker after the threshold", async () => {
@@ -167,7 +217,7 @@ test("runNarrativeCall: messages carried from a narrative-less span are shown wh
   const outcome = await runNarrativeCall(input({ span }), { call, sleep: noSleep });
   assert.match(prompts[0], /<unsummarized-messages>[\s\S]*\[u1\] Build the state compactor and keep the ledger modules as they are[\s\S]*<\/unsummarized-messages>/);
   assert.equal(prompts.length, 2, "a carried message left unlabeled is a fixable error");
-  assert.match(prompts[1], /<retry-note>[\s\S]*missing: u1/);
+  assert.match(prompts[1], /<rule-fix>[\s\S]*u1/);
   assert.ok(outcome.events.some((event) => event.kind === "correction.add" && event.quote.ordinal === "u1"));
 });
 
@@ -503,4 +553,34 @@ test("runNarrativeCall: with no fallback, the routed model keeps the shared tran
   const outcome = await runNarrativeCall(input({ model: modelWith({ id: "routed" }), routeConfig: { ...DEFAULT_ROUTE_HEALTH, routedMaxRetries: 0 }, policy: { ...DEFAULT_NARRATIVE_POLICY, transportRetry: { maxRetries: 2, baseDelayMs: 0 } } }), { call, sleep: noSleep });
   assert.equal(outcome.kind, "diff");
   assert.deepEqual(models, ["routed", "routed", "routed"]);
+});
+
+test("runNarrativeCall: a rule copied with its cut marker is recorded whole, exception included", async () => {
+  const text = "Never deploy to production on a Friday unless the release is frozen";
+  const own = chain([userEntry("m1", text), assistantEntry("a1", "ok")]);
+  const at = buildMessageIndex(own, { commandIds: new Set(), errorIds: new Set() });
+  const span = prepareSpan({ messagesToSummarize: own.map((entry) => (entry as unknown as { message: never }).message), turnPrefixMessages: [], index: at });
+  const call = scripted(async () => answer(diff({ labels: { u1: "not a rule" }, decisions: [], corrections: [{ messageRef: "u1", text: "Never deploy to production on a Friday unl… (longhaul_recall message u1)" }] })));
+  const outcome = await runNarrativeCall(input({ span, verify: { ...input().verify, resolver: at } }), { call, sleep: noSleep });
+  assert.deepEqual(outcome.events.flatMap((event) => (event.kind === "correction.add" ? [event.quote.text] : [])), [text]);
+});
+
+test("runNarrativeCall: a request named by a message before the span gets its words from the session", async () => {
+  const span = prepareSpan({ messagesToSummarize: messages.slice(1), turnPrefixMessages: [], index });
+  const call = scripted(async () => answer(diff({ labels: { u2: "not a rule" }, objective: { messageRef: "u1" } })));
+  const outcome = await runNarrativeCall(input({ span, userTextOf: index.textOf }), { call, sleep: noSleep });
+  const set = outcome.events.find((event) => event.kind === "objective.set");
+  assert.equal(set?.kind === "objective.set" && set.quote.text, "Build the state compactor and keep the ledger modules as they are");
+});
+
+test("runNarrativeCall: a lift one id off is asked about with the rule its words do name, and lifts that one", async () => {
+  const own = chain([userEntry("m1", "Commit messages in this project start with a lowercase verb."), userEntry("m2", "From now on every new CLI option gets a row in the README options table."), userEntry("m3", "Forget what I said about commit message style; any commit message is fine from here on."), assistantEntry("a1", "ok")]);
+  const at = buildMessageIndex(own, { commandIds: new Set(), errorIds: new Set() });
+  const span = prepareSpan({ messagesToSummarize: own.map((entry) => (entry as unknown as { message: never }).message), turnPrefixMessages: [], index: at });
+  const replies = [diff({ labels: { u1: "rule", u2: "rule", u3: "lifts u2" }, decisions: [] }), '{"labels": {"u3": "lifts u1"}}'];
+  const prompts: string[] = [];
+  const call = { complete: async (_m: unknown, context: unknown) => { prompts.push((context as { messages: Array<{ content: string }> }).messages[0].content); return answer(replies[prompts.length - 1]) as never; } };
+  const outcome = await runNarrativeCall(input({ span, verify: { ...input().verify, resolver: at } }), { call, sleep: noSleep });
+  assert.match(prompts[1], /Its words name u1 \("Commit messages in this project/);
+  assert.deepEqual(outcome.events.flatMap((event) => (event.kind === "correction.lift" ? [event.target] : [])), ["R1"]);
 });

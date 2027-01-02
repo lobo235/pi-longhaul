@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { VERSION as PI_VERSION, type ContextEvent, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SessionCompactEvent, type SessionCompactFailedEvent } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, SettingsManager, VERSION as PI_VERSION, type ContextEvent, type ExtensionAPI, type ExtensionContext, type SessionBeforeCompactEvent, type SessionCompactEvent, type SessionCompactFailedEvent } from "@earendil-works/pi-coding-agent";
 
 import { buildSpanRecord } from "./cold.ts";
 import { compactionLineFor, LINE_ENTRY_TYPE, renderCompactionLine } from "./compaction-line.ts";
@@ -17,9 +17,10 @@ import { homeDirectory } from "./narrative/route-config.ts";
 import { withSummarizerHeaders } from "./narrative/summarizer-headers.ts";
 import { createRouteHealth, type RouteHealthState } from "./narrative/route-health.ts";
 import { resolveStateConfig, warmModeNotice, type StateConfig } from "./config.ts";
-import { readConfigFile, runStatePass, type PendingSpan } from "./pass.ts";
+import { readConfigFile, runStatePass, type PassDeps, type PendingSpan } from "./pass.ts";
 import { piVersionStatus, readPiCompat, unverifiedPiVersionNotice } from "./pi-compat.ts";
 import { api, createWarner } from "./pi-guard.ts";
+import { isNearLimit, PrepareAhead, type Ready } from "./prepare-ahead.ts";
 import { registerRecallTool } from "./recall-tool.ts";
 import { registerRememberTool } from "./remember-tool.ts";
 import { registerReportCommand } from "./report-command.ts";
@@ -55,6 +56,7 @@ interface Runtime {
   /** Warnings said once per session; session_start clears them. */
   warned: Set<string>;
   routeHealth: RouteHealthState;
+  ahead: PrepareAhead;
   inFlight?: InFlight;
   /** longhaul.json's keptWindowThinking, read at session start and at every compaction (the kept window only changes at one). */
   keptWindowThinking?: KeptWindowThinking;
@@ -62,6 +64,8 @@ interface Runtime {
   announcedCutoff?: number;
   piVersionNotice?: string;
 }
+
+const PREPARED_TASKS_TIMEOUT_MS = 200;
 
 const logPath = () => resolveLogPath(process.env.PI_COMPACT_STATE_DEBUG, defaultLogPath());
 const standsDown = () => stateStandsDown(selectCompactor(process.env));
@@ -118,12 +122,16 @@ export default function compactionStateExtension(pi: ExtensionAPI, options?: { p
   };
   register("registerEntryRenderer", pi.registerEntryRenderer, LINE_ENTRY_TYPE, renderCompactionLine);
 
-  const rt: Runtime = { pi, warned: new Set(), routeHealth: createRouteHealth(), piVersionNotice: unverifiedPiVersionNotice(piVersion, piCompat) ?? undefined };
+  const rt: Runtime = { pi, warned: new Set(), routeHealth: createRouteHealth(), ahead: new PrepareAhead(), piVersionNotice: unverifiedPiVersionNotice(piVersion, piCompat) ?? undefined };
   pi.on("session_start", async (_event, ctx) => onSessionStart(rt, ctx));
   pi.on("context", async (event, ctx) => keptWindowContext(rt, event, ctx));
   pi.on("model_select", async (event, ctx) => {
+    rt.ahead.discard();
     if (!standsDown()) warnOnce(rt, ctx, "small-window", smallWindowNotice(event.model));
   });
+  pi.on("turn_end", async (_event, ctx) => prepareAhead(rt, ctx));
+  pi.on("session_tree", async () => void rt.ahead.discard());
+  pi.on("session_shutdown", async () => void rt.ahead.discard());
 
   // An answered `ask_user_question` is the operator's own decision at a fork in the road, and it reaches the transcript
   // as a TOOL RESULT: pi's own compaction would keep it only as the summarizer's discretion, and a quote of it can never
@@ -171,6 +179,7 @@ function captureAnswers(rt: Runtime, details: unknown, ctx: ExtensionContext): v
 
 function onSessionStart(rt: Runtime, ctx: ExtensionContext): void {
   rt.warned.clear();
+  rt.ahead.discard();
   rt.announcedCutoff = undefined;
   process.env[STATE_LOADED_ENV] = stateLoadedMarker();
   // The notice is about compactions Longhaul makes, so a session that opted out of them is not told.
@@ -201,6 +210,42 @@ function keptWindowContext(rt: Runtime, event: ContextEvent, ctx: ExtensionConte
   return outcome.result;
 }
 
+function passDepsOf(rt: Runtime, ctx: ExtensionContext, configText: string | undefined, config: StateConfig, tasksTimeoutMs?: number): PassDeps {
+  const { sessionId } = sessionFields(ctx);
+  return { readConfig: () => configText, exec: (c, a, o) => rt.pi.exec(c, a, o), call: registryCall(ctx.modelRegistry, (o, m) => withSummarizerHeaders(o, config.summarizerHeaders, { provider: m.provider, sessionId })), find: (provider, id) => ctx.modelRegistry.find(provider, id), routeHealth: rt.routeHealth, now: () => new Date(), runningTasks: () => requestRunningTasks(rt.pi.events, { requestId: `compaction-state-${randomUUID()}`, ...(tasksTimeoutMs === undefined ? {} : { timeoutMs: tasksTimeoutMs }) }) };
+}
+
+/** Near pi's limit, asks the summarizer in the background (prepare-ahead.ts). Never throws, and never waits. */
+function prepareAhead(rt: Runtime, ctx: ExtensionContext): void {
+  if (rt.ahead.active || standsDown()) return;
+  const log = logPath();
+  const fields = sessionFields(ctx);
+  const failed = (error: unknown) => { if (log) appendJsonl(log, { ...fields, event: "prepare-ahead-failed", ...logSafeError(error, logOptionsOf(process.env)) }); };
+  try {
+    const usage = ctx.getContextUsage();
+    if (!usage?.tokens || !usage.contextWindow) return;
+    const configText = readConfigFile();
+    const config = resolveStateConfig(() => configText);
+    if (!config.prepareAhead || config.narrativeMode !== "single") return;
+    const settings = SettingsManager.create(ctx.cwd, getAgentDir(), { projectTrusted: ctx.isProjectTrusted() }).getCompactionSettings(ctx.model);
+    if (!isNearLimit(usage.tokens, usage.contextWindow, settings)) return;
+    const deps = passDepsOf(rt, ctx, configText, config);
+    const { model, cwd } = ctx;
+    rt.ahead.start({ contextWindow: usage.contextWindow, branch: ctx.sessionManager.getBranch(), settings, tokens: usage.tokens, model, pass: async ({ preparation, branchEntries, signal, record }) => {
+      const started = performance.now();
+      const passed = await runStatePass({ preparation, branchEntries, reason: "threshold", signal, sessionModel: model, cwd, env: process.env }, { ...deps, call: record(deps.call) }).catch((error) => void (signal.aborted || failed(error)));
+      // A call that was stopped can come back as half an answer: that is no failure to report.
+      if (!passed || signal.aborted) return false;
+      rt.routeHealth = passed.routeHealth;
+      const { outcome } = passed;
+      if (log) appendJsonl(log, { ...fields, event: "prepared-ahead", tokensBefore: preparation.tokensBefore, outcome: outcome.kind, ...(outcome.reason ? { reason: outcome.reason } : {}), verdicts: outcome.calls.map((call) => call.verdict), calls: outcome.usage.calls, usage: outcome.usage, durationMs: Math.round(performance.now() - started) });
+      return outcome.kind === "diff" && outcome.missingChunks.length === 0;
+    } });
+  } catch (error) {
+    failed(error);
+  }
+}
+
 async function beforeCompact(rt: Runtime, event: SessionBeforeCompactEvent, ctx: ExtensionContext) {
   rt.inFlight = undefined;
   const selection = selectCompactor(process.env);
@@ -215,14 +260,19 @@ async function beforeCompact(rt: Runtime, event: SessionBeforeCompactEvent, ctx:
   const fields = sessionFields(ctx);
   const log = logPath();
   try {
+    const ahead = await rt.ahead.take(event, ctx.model);
+    const ready: Ready | undefined = typeof ahead === "object" ? ahead : undefined;
+    // With an answer at hand, nothing else may hold the compaction up: a background-task service that runs answers at once.
+    const deps = passDepsOf(rt, ctx, configText, config, ready ? PREPARED_TASKS_TIMEOUT_MS : undefined);
     const result = await runStatePass(
-      { preparation: event.preparation, branchEntries: event.branchEntries, customInstructions: event.customInstructions, reason: event.reason, signal: event.signal, sessionModel: ctx.model, cwd: ctx.cwd, env: process.env },
-      { readConfig: () => configText, exec: (c, a, o) => rt.pi.exec(c, a, o), call: registryCall(ctx.modelRegistry, (o, m) => withSummarizerHeaders(o, config.summarizerHeaders, { provider: m.provider, sessionId: fields.sessionId })), find: (provider, id) => ctx.modelRegistry.find(provider, id), routeHealth: rt.routeHealth, now: () => new Date(), runningTasks: () => requestRunningTasks(rt.pi.events, { requestId: `compaction-state-${randomUUID()}` }) },
+      { preparation: ready?.preparation ?? event.preparation, branchEntries: event.branchEntries, customInstructions: event.customInstructions, reason: event.reason, signal: event.signal, sessionModel: ctx.model, cwd: ctx.cwd, env: process.env },
+      ready ? { ...deps, call: ready.call(deps.call) } : deps,
     );
     rt.routeHealth = result.routeHealth;
     flight.pending = result.pending;
     flight.notice = result.notice;
-    if (log) appendJsonl(log, { ...fields, ...result.log });
+    const preparedAhead = ready ? { used: true, waitedMs: Math.round(ready.waitedMs), ageMs: Math.round(ready.ageMs) } : { used: false, reason: ahead };
+    if (log) appendJsonl(log, { ...fields, ...result.log, ...(ahead ? { preparedAhead } : {}) });
     return { compaction: result.compaction };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -240,6 +290,7 @@ async function beforeCompact(rt: Runtime, event: SessionBeforeCompactEvent, ctx:
 }
 
 async function afterCompact(rt: Runtime, event: SessionCompactEvent, ctx: ExtensionContext) {
+  rt.ahead.discard();
   const fields = sessionFields(ctx);
   const log = logPath();
   const flight = rt.inFlight;

@@ -33,6 +33,38 @@ export interface NarrativeTrace {
   oneOffs?: string[];
   /** The level asked for when the model cannot turn reasoning off (narrative/reasoning.ts); absent = reasoning off. */
   reasoning?: string;
+  /** One line per model call, in order: why each one after the first was needed. Codes, paths and numbers, never content. */
+  attempts?: CallAttempt[];
+}
+
+export interface CallAttempt {
+  chunk: number;
+  verdict: string;
+  /** What was wrong with the answer, as `path: code`, or the schema paths it broke. */
+  problems?: string[];
+  /** What a short follow-up asked for: the failed rules, or whether a rule replaces another. */
+  asked?: "rules" | "replacement";
+  uncached?: number;
+  cached?: number;
+  output?: number;
+  firstMs?: number;
+  ms: number;
+}
+
+const ATTEMPT_PROBLEMS = 12;
+const SCHEMA_PATH = /(?:^|; )(\/[A-Za-z0-9/]*): /g;
+
+function attemptOf(call: NarrativeOutcome["calls"][number]): CallAttempt {
+  const broken = call.verdict === "schema" ? call.errors.flatMap((error) => [...error.matchAll(SCHEMA_PATH)].map((match) => match[1])) : [];
+  const problems = [...call.fieldErrors, ...broken].slice(0, ATTEMPT_PROBLEMS);
+  const asked = call.fix ? "rules" : call.reask ? "replacement" : undefined;
+  return {
+    chunk: call.chunk, verdict: call.verdict,
+    ...(problems.length ? { problems } : {}), ...(asked ? { asked } : {}),
+    ...(call.usage ? { uncached: call.usage.input, cached: call.usage.cacheRead ?? 0, output: call.usage.output } : {}),
+    ...(call.transport?.firstChunkMs !== undefined ? { firstMs: Math.round(call.transport.firstChunkMs) } : {}),
+    ms: call.durationMs,
+  };
 }
 
 export interface StateDetails {
@@ -133,6 +165,7 @@ export function narrativeTraceOf(outcome: NarrativeOutcome): NarrativeTrace {
     ...(outcome.sections ? { sections: outcome.sections } : {}),
     ...(outcome.oneOffs?.length ? { oneOffs: outcome.oneOffs } : {}),
     ...reasoningOf(outcome.calls),
+    ...(outcome.calls.length ? { attempts: outcome.calls.map(attemptOf) } : {}),
   };
 }
 

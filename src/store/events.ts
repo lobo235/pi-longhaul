@@ -112,7 +112,10 @@ export interface Caps {
  */
 export const CORRECTIONS_CEILING = 64;
 
-export const DEFAULT_CAPS: Caps = { hardChars: 13500, objectiveQuoteChars: 600, corrections: 0, correctionChars: 300, decisions: 20, deadEnds: 10, itemChars: 1024, workLogLines: 12, openErrors: 5, worldChars: 1200, filesChars: 2500, learnedChars: 1500 };
+export const DEFAULT_CAPS: Caps = { hardChars: 28000, objectiveQuoteChars: 600, corrections: 0, correctionChars: 300, decisions: 20, deadEnds: 10, itemChars: 1024, workLogLines: 12, openErrors: 5, worldChars: 1200, filesChars: 10000, learnedChars: 5000 };
+
+/** What a model with a small window gets instead (config.ts capsFor): the state is sent with every request until the next compaction. */
+export const SMALL_CAPS = { hardChars: 13500, filesChars: 2500, learnedChars: 1500 };
 
 export const MIN_QUOTE_CHARS = 12;
 
@@ -154,7 +157,7 @@ export type Rejection =
   /** The target was replaced: its lifting message gave a rule of its own, which only a lift naming it can withdraw. */
   | { code: "lift-replaced"; target: string; by: string; replacement: string; rule: string; alsoSet?: string }
   | { code: "lift-not-later"; target: string; targetOrdinal: string; ordinal: string }
-  | { code: "lift-unnamed"; target: string; ordinal: string; rule: string }
+  | { code: "lift-unnamed"; target: string; ordinal: string; rule: string; /** The one rule its words do name, by the message that gave it. */ meant?: { id: string; rule: string } }
   | { code: "no-objective" }
   | { code: "objective-unchanged"; ordinal: string }
   | { code: "objective-not-later"; ordinal: string; targetOrdinal: string }
@@ -208,7 +211,9 @@ export function describeRejection(rejection: Rejection): string {
     case "value-not-in-turn":
       return `"${rejection.value}" is not in ${rejection.ref} (its message, replies and tool output); copy the value exactly as that turn shows it, or cite the turn that does.`;
     case "lift-unnamed":
-      return `${rejection.ordinal} does not say it withdraws ${rejection.target} ("${rejection.rule}"). Lift a rule only when the message withdraws it in words that name it; otherwise label the message "not a rule" (or "rule").`;
+      return rejection.meant
+        ? `${rejection.ordinal} does not say it withdraws ${rejection.target} ("${rejection.rule}"). Its words name ${rejection.meant.id} ("${rejection.meant.rule}"): if that is the rule it withdraws, answer "lifts ${rejection.meant.id}", or "rule and lifts ${rejection.meant.id}" when it also gives a new rule; otherwise label the message by itself: "rule" when it gives a standing instruction, else "not a rule".`
+        : `${rejection.ordinal} does not say it withdraws ${rejection.target} ("${rejection.rule}"). Lift a rule only when the message withdraws it in words that name it; otherwise label the message by itself: "rule" when it gives a standing instruction, else "not a rule".`;
     case "value-rejected":
       return `The value from ${rejection.ref} is not kept (${rejection.reason === "credential" ? "it stands on a credential line" : rejection.reason === "random" ? "it looks like a token" : rejection.reason === "name" ? "its name must be a short label of at most 40 characters, with no colon, no rule and no credential's name" : "it has no value's shape: a number with or without its unit, a version, a short hash, a path or file name (a format may hold <placeholders>), a host:port or a date"}); do not retry it.`;
     case "unlabelled":

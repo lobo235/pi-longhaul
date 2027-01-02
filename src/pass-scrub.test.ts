@@ -15,7 +15,7 @@ const diffText = JSON.stringify({
   corrections: [],
   lifts: [],
   decisions: [{ text: `Use ${PASSWORD} for the migration role`, evidence: "C1" }],
-  deadEnds: [{ text: `The old login ${PASSWORD} without TLS was refused` }],
+  deadEnds: [{ tried: `The old login ${PASSWORD} without TLS`, failed: "the server refused it", instead: `${PASSWORD} over TLS` }],
   now: { inProgress: [`migrating as app/${PASSWORD}`], next: [], blocked: [], resume: `run the migration with DB_PASSWORD=${PASSWORD}` },
 });
 
@@ -59,7 +59,7 @@ test("a credential the span showed is redacted from everything the summarizer wr
   assert.match(written, /logged in with <redacted>\./);
   assert.match(written, /run the migration with DB_PASSWORD=<redacted>/);
   assert.match(written, /migrating as app\/<redacted>/);
-  assert.equal(log.redacted, 5);
+  assert.equal(log.redacted, 6);
 });
 
 test("a credential the summarizer saw only in the previous summary is redacted too", async () => {

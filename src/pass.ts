@@ -15,7 +15,7 @@ import { carryLearnedValues, learnedValues, type LearnedValue } from "./learned.
 import { collectHandoff, finishHandoff, type CommandRecord, type ErrorRecord, type WorkspaceSnapshot } from "./ledger/handoff.ts";
 import { captureWorkspace, type ExecFn, type WorkspaceCapture } from "./ledger/handoff-workspace.ts";
 import type { ModelCall } from "./narrative/call.ts";
-import { carryUnlabeled, prepareSpan, type SpanInput } from "./narrative/prepare.ts";
+import { carryUnlabeled, openTurnBefore, prepareSpan, type SpanInput } from "./narrative/prepare.ts";
 import { NARRATIVE_PROMPT_REVISION, promptStateOf, seedOf, type PromptState } from "./narrative/prompt.ts";
 import { shouldAttemptRoute, type RouteHealthState } from "./narrative/route-health.ts";
 import { resolveSummarizationModel, type ModelLookup, type ResolvedSummarizationModel } from "./narrative/routing.ts";
@@ -39,6 +39,7 @@ import { applyProposals, verify } from "./store/verify.ts";
 import { deriveClaims, isDirty, observeWrites } from "./world.ts";
 import { openErrors, renderWorldLines } from "./world-render.ts";
 import { compactionUsageOf } from "./narrative/usage.ts";
+import { withoutRetried } from "./narrative/dead-ends.ts";
 import { logOptionsOf, logSafeNarrative, logSafeRejected, logSafeRemoved, logSafeSkipped } from "./log-safe.ts";
 
 export interface PassInput {
@@ -189,7 +190,8 @@ function foldAndPrepare(input: PassInput, config: StateConfig, deps: PassDeps, a
   const span = log.openSpan;
   const state = project(log, config.caps);
   const closes = log.events.flatMap((event) => (event.kind === "span.close" ? [event] : []));
-  const spanInput = carryUnlabeled(prepareSpan({ messagesToSummarize: preparation.messagesToSummarize, turnPrefixMessages: preparation.turnPrefixMessages, index }), closes, index);
+  const prepared = prepareSpan({ messagesToSummarize: preparation.messagesToSummarize, turnPrefixMessages: preparation.turnPrefixMessages, index });
+  const spanInput = carryUnlabeled({ ...prepared, beforeSpan: openTurnBefore(branchEntries, index, prepared) }, closes, index);
   const { route, resolved, routeAvailable } = resolveRoute(input, config, deps);
   let settled: Promise<Settled> | undefined;
   const fold: Fold = {
@@ -338,7 +340,7 @@ function summarizerSaw(input: PassInput, fold: Fold, config: StateConfig, spanMe
   const texts = [input.preparation.previousSummary, ...(fold.seed.seedRules ?? []).map((rule) => rule.text), ...(fold.seed.seedContext ?? []).map((message) => message.text)];
   const shown = texts.filter((text): text is string => Boolean(text)).map((text) => ({ role: "custom", content: text, timestamp: 0 }) as unknown as AgentMessage);
   const warm = config.narrativeMode === "warm" ? (input.warmBase?.messages ?? []) as unknown as AgentMessage[] : [];
-  return [...spanMessages, ...shown, ...warm];
+  return [...(fold.spanInput.beforeSpan ?? []), ...spanMessages, ...shown, ...warm];
 }
 
 async function closeAndRender(input: PassInput, fold: Fold, outcome: NarrativeOutcome, config: StateConfig, at: string): Promise<Closed> {
@@ -347,7 +349,10 @@ async function closeAndRender(input: PassInput, fold: Fold, outcome: NarrativeOu
   const spanMessages = [...preparation.messagesToSummarize, ...(preparation.turnPrefixMessages ?? [])];
   // Before anything is recorded: a credential the summarizer was shown must not reach the span record, nor every later request.
   const scrubbed = scrubModelWritten(outcome.events, outcome.narrative, spanCredentials(summarizerSaw(input, fold, config, spanMessages)));
-  const modelEvents = [...objectiveEvents.map((event) => ({ ...event, seq: 0 })), ...scrubbed.events];
+  // The model naming the message the default quotes is no move: recorded twice, the request would be its own history.
+  const named = scrubbed.events.find((event) => event.kind === "objective.set")?.quote.messageId;
+  const defaults = objectiveEvents.filter((event) => event.kind !== "objective.set" || event.quote.messageId !== named);
+  const modelEvents = [...defaults.map((event) => ({ ...event, seq: 0 })), ...withoutRetried(scrubbed.events, ledger.commands)];
   const diffEvents = [...modelEvents, ...seedRuleEvents(fold, outcome, modelEvents, config, at)];
   // Ids from the whole merged ledger, not the fitted slice: a value's source must not vanish with a low-ranked record.
   // The values the summarizer named come first: each was checked against its turn, and its name says what it is.
@@ -377,7 +382,7 @@ function assembleResult(input: PassInput, config: StateConfig, fold: Fold, outco
 export async function runStatePass(input: PassInput, deps: PassDeps): Promise<PassResult> {
   const startedAt = deps.now();
   const at = startedAt.toISOString();
-  const config = resolveStateConfig(deps.readConfig);
+  const config = resolveStateConfig(deps.readConfig, input.sessionModel?.contextWindow);
   const fold = foldAndPrepare(input, config, deps, at);
   const outcome = await callNarrative(input, fold, config, deps, at);
   const built = await closeAndRender(input, fold, outcome, config, at);

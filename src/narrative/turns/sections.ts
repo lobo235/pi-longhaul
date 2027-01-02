@@ -11,7 +11,7 @@ import { DEFAULT_CAPS, type Now } from "../../store/events.ts";
 import { GOAL_SOURCE_LABEL } from "../../store/project.ts";
 import type { Proposal } from "../../store/verify.ts";
 import { quotableText } from "../../intent.ts";
-import { normalizeDiffShape } from "../parse.ts";
+import { normalizeDiffShape } from "../salvage.ts";
 import { NOW_ITEM_CHARS, NOW_ITEMS } from "../types.ts";
 import { labelsSection } from "./labels.ts";
 import type { Complaint, Facts, Parsed, Section } from "./section.ts";

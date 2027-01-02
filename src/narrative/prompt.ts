@@ -7,11 +7,12 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import { CREDENTIAL_RULE, scrubCredentials } from "../credential-scrub.ts";
-import { normalizeWs } from "../intent.ts";
+import { cutStart } from "./prepare.ts";
 import { quoteText } from "../render.ts";
 import { DEFAULT_CAPS, type Now, type Quote, type StateEvent } from "../store/events.ts";
 import { activeCorrections, activeDeadEnds, activeDecisions, GOAL_SOURCE_LABEL, goalLine, type GoalSource, type SessionState } from "../store/project.ts";
-import { fitFirstChunk } from "./fit.ts";
+import { spanCredentials } from "../span-credentials.ts";
+import { fitFirstChunk, type Redact } from "./fit.ts";
 import { EARLIER_REQUEST, LABEL_FORMS, LIFT_GUIDANCE, NOT_A_RULE, RULE_DEFINITION, RULE_WHOLE_CHARS } from "./message-labels.ts";
 
 /**
@@ -37,26 +38,27 @@ import { EARLIER_REQUEST, LABEL_FORMS, LIFT_GUIDANCE, NOT_A_RULE, RULE_DEFINITIO
  *   (store/project.ts goalLine), so the project's purpose survives every compaction; never quoted as the objective.
  * state-18: a rule is what still binds once the work asked for now is done; "not a rule" names the kinds that filled
  *   rule slots on real sessions (a firm request for the task at hand, a question, a report, an idea under discussion).
+ * state-20: a dead end is given in three parts (what was tried, why it failed, what is used instead), since most were
+ *   slips fixed on the spot; the answer is written short, since on a local model its length is most of a pass: only what the span adds,
+ *   the request named by its message (code copies the words), lists and the narrative bounded, no indentation.
  * state-19: at a switchover, an earlier request is not a rule even when it says how the result must behave.
  */
-export const NARRATIVE_PROMPT_REVISION = "state-19";
+export const NARRATIVE_PROMPT_REVISION = "state-20";
 
-export const NARRATIVE_SYSTEM_PROMPT = `You maintain the SESSION STATE of a coding session that is being compacted. You are given the state so far, the user's messages with their ordinals (u1, u2, ...), and the conversation being compacted. Answer with ONE fenced json block and nothing else:
+export const NARRATIVE_SYSTEM_PROMPT = `You maintain the SESSION STATE of a coding session that is being compacted. You are given the state so far, the user's messages with their ordinals (u1, u2, ...), and the conversation being compacted (long tool output is shortened). Code carries the state forward by itself: write only what this conversation ADDS. Answer with ONE fenced json block, on as few lines as you can, and nothing else:
 
 \`\`\`json
-{
-  "narrative": "one paragraph: what happened in this span, in the past tense, naming commands and files",
-  "objective": { "messageRef": "u1", "text": "<verbatim words of the request the work is answering now>", "doneWhen": { "messageRef": "u1", "text": "<verbatim acceptance, if the user stated one>" } },
-  "labels": { "u1": "not a rule", "u2": "rule", "u3": "lifts R1" },
-  "corrections": [],
-  "values": [ { "name": "the first benchmark time", "value": "166 ms", "ref": "u10" } ],
-  "decisions": [ { "text": "<one sentence, past tense>", "evidence": "C3" } ],
-  "deadEnds": [ { "text": "<what was tried and why it failed>", "evidence": "E1" } ],
-  "now": { "inProgress": ["..."], "next": ["..."], "blocked": ["..."], "resume": "<the first thing to do on resume>" }
-}
+{"narrative": "what happened in this span, in the past tense, naming commands and files",
+"objective": {"messageRef": "u2"},
+"labels": {"u1": "not a rule", "u2": "rule", "u3": "lifts R1"},
+"corrections": [],
+"values": [{"name": "the first benchmark time", "value": "166 ms", "ref": "u10"}],
+"decisions": [{"text": "<one sentence, past tense>", "evidence": "C3"}],
+"deadEnds": [{"tried": "<the approach that was given up>", "failed": "<why it cannot work>", "instead": "<the different approach used now>"}],
+"now": {"inProgress": ["..."], "next": ["..."], "blocked": ["..."], "resume": "<the first thing to do on resume>"}}
 \`\`\`
 
-Rules. "objective" is the request the work is answering now. It is optional: include it only when none is set or the user moved to a different request in this span, and quote the user's own message verbatim. The goal line, when present, is the active /goal or the session's opening request: code keeps it, so never quote it as the objective; under a goal the objective is the specific ask. "labels": Label EVERY message in <user-messages> with one of ${LABEL_FORMS}. ${RULE_DEFINITION} ${LIFT_GUIDANCE} The target is R<n> from the state, or u<n> for a rule given earlier in this span. ${NOT_A_RULE} Code copies the user's words into the state, so a short message labeled a rule needs no quote; a message longer than ${RULE_WHOLE_CHARS} characters labeled a rule must come with the rule's exact words: {"u7": {"rule": "<exact words>"}}. "corrections" is only for a standing rule that an earlier summary records and no listed message gives; quote the user's exact words. "values": values a later turn may need again that no file will give back: a measurement, a total, a port or a count a turn reported, a hash it named, a file-name format the user chose ("<name>-YYYYMMDD.tar.gz"). Copy each exactly as it appears in the turn "ref" names (the user's message, your replies and the tool output up to the next user message); a value is a number with or without its unit ("166 ms"), a version, a short commit hash, a path or file name (with <placeholders> if the format has them), a host:port or a date; nothing else is kept. "name" is a short label (at most 40 characters, no colon) saying what it is. At most 12, never a password, key or token. "decisions" and "deadEnds" are your own one-sentence records with evidence: a command id C<n>, an error id E<n>, a message u<n>, or the words "last command" / "last error". "now" replaces the previous Now entirely. Never write "done" unless the state's Done gate line says met. ${CREDENTIAL_RULE} Empty arrays are fine. No prose outside the fence.`;
+Rules. "narrative" is one paragraph of at most 120 words. "objective" names the message that holds the request the work is answering now. Leave it out unless none is set in the state or the user moved to a different request in this span; code copies the message's words, so add "text" (the request's verbatim words, at most 300 characters) only when the request stands deep inside a long message, and "doneWhen": {"messageRef": "u2", "text": "<verbatim acceptance>"} only when the user stated one. The goal line, when present, is the active /goal or the session's opening request: code keeps it, so never name it as the objective; under a goal the objective is the specific ask. "labels": Label EVERY message in <user-messages> with one of ${LABEL_FORMS}. ${RULE_DEFINITION} ${LIFT_GUIDANCE} The target is R<n> from the state, or u<n> for a rule given earlier in this span. ${NOT_A_RULE} Code copies the user's words into the state, so a short message labeled a rule needs no quote; a message longer than ${RULE_WHOLE_CHARS} characters labeled a rule must come with the rule's exact words: {"u7": {"rule": "<exact words>"}}. "corrections" is only for a standing rule that an earlier summary records and no listed message gives; quote the user's exact words. "values": values a later turn may need again that no file will give back: a measurement, a total, a port or a count a turn reported, a hash it named, a file-name format the user chose ("<name>-YYYYMMDD.tar.gz"). Copy each exactly as it appears in the turn "ref" names (the user's message, your replies and the tool output up to the next user message); a value is a number with or without its unit ("166 ms"), a version, a short commit hash, a path or file name (with <placeholders> if the format has them), a host:port or a date; nothing else is kept, so never a word, a status or a phrase. "name" is a short label (at most 40 characters, no colon) saying what it is. At most 12, never a password, key or token. "decisions" are your own one-sentence records with evidence: a command id C<n>, an error id E<n>, a message u<n>, or the words "last command" / "last error". Give only new ones: one the state already lists is kept by code, so never repeat or reword it; most spans add none to three. "deadEnds": an approach the work gave up for a different one, so that nobody tries it again. Give all three parts, or leave it out. An approach that still stands is not a dead end: leave out a failed edit, a typo, a wrong flag or path, a busy port, and a bug or a failing test that was then fixed. Most spans have none. "now" replaces the previous Now entirely: at most 4 items a list, each one short line. Never write "done" unless the state's Done gate line says met. ${CREDENTIAL_RULE} Empty arrays are fine. No prose outside the fence.`;
 
 export interface PromptState {
   /** The Goal line (store/project.ts goalLine), shown so the summarizer never re-picks it as the Request. */
@@ -101,10 +103,7 @@ export const CARRIED_MESSAGE_CHARS = 1200;
 const CARRIED_GUIDANCE = 'These user messages came before the conversation below. The pass that held them could not be summarized, so they were never labeled; their work is done or superseded unless the conversation says otherwise. Label each of them in "labels" like the others.';
 
 function carriedBlock(carried: ReadonlyArray<{ ordinal: string; text: string }>): string {
-  const lines = carried.map(({ ordinal, text }) => {
-    const flat = normalizeWs(text);
-    return `[${ordinal}] ${flat.length <= CARRIED_MESSAGE_CHARS ? flat : `${flat.slice(0, CARRIED_MESSAGE_CHARS - 1).trimEnd()}…`}`;
-  });
+  const lines = carried.map(({ ordinal, text }) => `[${ordinal}] ${cutStart(text, CARRIED_MESSAGE_CHARS)}`);
   return `${CARRIED_GUIDANCE}\n<unsummarized-messages>\n${lines.join("\n")}\n</unsummarized-messages>`;
 }
 
@@ -154,12 +153,24 @@ export interface ChunkPlan {
   truncated: boolean;
 }
 
+/** Takes the credentials `messages` show out of a text, each text once: a span too large for one call is cut many times over. */
+function redactorOf(messages: readonly AgentMessage[]): Redact {
+  let credentials: ReadonlySet<string> | undefined;
+  const done = new Map<string, string>();
+  return (text) => {
+    const known = done.get(text) ?? scrubCredentials(text, (credentials ??= spanCredentials(messages))).text;
+    done.set(text, known);
+    return known;
+  };
+}
+
 /** Chunks are planned up front with fitFirstChunk over the remaining messages, up to maxChunks. */
-export function planChunks(input: { messages: AgentMessage[]; fixedChars: number; outputBudget: number; contextWindow: number; maxChunks: number }): ChunkPlan {
+export function planChunks(input: { messages: AgentMessage[]; fixedChars: number; outputBudget: number; contextWindow: number; maxChunks: number; before?: readonly AgentMessage[] }): ChunkPlan {
+  const redact = redactorOf([...(input.before ?? []), ...input.messages]);
   const chunks: ChunkPlan["chunks"] = [];
   let rest = input.messages;
   while (rest.length > 0 && chunks.length < input.maxChunks) {
-    const step = fitFirstChunk({ messages: rest as never, fixedChars: input.fixedChars, outputBudget: input.outputBudget, contextWindow: input.contextWindow });
+    const step = fitFirstChunk({ messages: rest as never, fixedChars: input.fixedChars, outputBudget: input.outputBudget, contextWindow: input.contextWindow, redact });
     if (!step || step.messageCount === 0) break;
     chunks.push({ index: chunks.length + 1, conversation: step.conversation, messageCount: step.messageCount, capped: step.capped });
     rest = rest.slice(step.messageCount);
@@ -183,13 +194,24 @@ export function stateBlock(state: PromptState): string {
   return `<state>\n${lines.join("\n")}\n</state>`;
 }
 
-function excerptOf(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length <= SEED_CONTEXT_EXCERPT_CHARS ? flat : `${flat.slice(0, SEED_CONTEXT_EXCERPT_CHARS - 1)}…`;
-}
+/**
+ * After the conversation, where a model reads last: without it a small model sometimes went on with the conversation
+ * instead, answering its last user message or writing its next tool call (6 of 46 synthetic passes).
+ */
+export const CLOSING_INSTRUCTION = "The conversation ends here. Do not continue it, answer anyone in it or call a tool: it is over, and you only record it. Write the session state diff now: one ```json block with every field, and a label for every message in <user-messages>.";
 
 /** `carried` is shown in the first chunk only: one chunk labels them (run.ts labellingOf). */
-export function renderNarrativePrompt(input: { state: PromptState; ordinals: Array<{ ordinal: string; excerpt: string }>; carried?: ReadonlyArray<{ ordinal: string; text: string }>; conversation: string; chunk: { index: number; total: number }; customInstructions?: string; retryNote?: string }): string {
+/** What to cite before the span's first user message. A turn whose message this prompt asks a label for is not called labeled. */
+function openTurnLine({ openTurn, chunk, carried = [], state }: { openTurn?: string; chunk: { index: number }; carried?: ReadonlyArray<{ ordinal: string }>; state: PromptState }): string[] {
+  const names = (messages: ReadonlyArray<{ ordinal: string }> = []) => messages.some((message) => message.ordinal === openTurn);
+  if (!openTurn || chunk.index !== 1 || names(carried)) return [];
+  const cite = `cite what comes before the first user message as ${openTurn}`;
+  return state.seed && (names(state.seedRules) || names(state.seedContext))
+    ? [`The conversation opens inside the turn of ${openTurn}: ${cite}.`]
+    : [`The conversation opens inside the turn of ${openTurn}, which was labeled before: ${cite}, and do not label it.`];
+}
+
+export function renderNarrativePrompt(input: { state: PromptState; ordinals: Array<{ ordinal: string; excerpt: string }>; openTurn?: string; carried?: ReadonlyArray<{ ordinal: string; text: string }>; conversation: string; chunk: { index: number; total: number }; customInstructions?: string; retryNote?: string }): string {
   const remembered = input.state.remembered.length ? input.state.remembered.map((r) => `${r.kind}: ${r.text}`).join("\n") : "(nothing)";
   const ordinals = input.ordinals.length ? input.ordinals.map((o) => `${o.ordinal}: ${o.excerpt}`).join("\n") : "(none in this span)";
   const parts = [
@@ -197,18 +219,20 @@ export function renderNarrativePrompt(input: { state: PromptState; ordinals: Arr
     stateBlock(input.state),
     ...(input.state.seed ? [`${SEED_GUIDANCE}\n<previous-summary>\n${input.state.seed}\n</previous-summary>`] : []),
     ...(input.state.seed && input.state.seedRules?.length ? [`${SEED_RULES_GUIDANCE}\n<earlier-user-messages>\n${input.state.seedRules.map((rule) => `[${rule.ordinal}] ${rule.text}`).join("\n")}\n</earlier-user-messages>`] : []),
-    ...(input.state.seed && input.state.seedContext?.length ? [`${SEED_CONTEXT_GUIDANCE}\n<earlier-other-messages>\n${input.state.seedContext.map((message) => `${message.ordinal}: ${excerptOf(message.text)}`).join("\n")}\n</earlier-other-messages>`] : []),
+    ...(input.state.seed && input.state.seedContext?.length ? [`${SEED_CONTEXT_GUIDANCE}\n<earlier-other-messages>\n${input.state.seedContext.map((message) => `${message.ordinal}: ${cutStart(message.text, SEED_CONTEXT_EXCERPT_CHARS)}`).join("\n")}\n</earlier-other-messages>`] : []),
     `<remembered-this-span>\n${remembered}\n</remembered-this-span>`,
     `<user-messages>\n${ordinals}\n</user-messages>`,
+    ...openTurnLine(input),
     ...(input.carried?.length && input.chunk.index === 1 ? [carriedBlock(input.carried)] : []),
     input.conversation,
     `This is chunk ${input.chunk.index} of ${input.chunk.total}${input.chunk.total > 1 ? "; narrate this chunk only, the chunks are merged in order" : ""}.`,
     ...(input.customInstructions ? [`<now-guidance>\n${input.customInstructions}\n</now-guidance>`] : []),
+    CLOSING_INSTRUCTION,
     ...(input.retryNote ? [`<retry-note>\nYour previous answer had these field errors; fix exactly these and answer again in full:\n${input.retryNote}\n</retry-note>`] : []),
   ];
   return `${parts.join("\n\n")}\n`;
 }
 
-export function fixedPromptChars(input: { state: PromptState; ordinals: Array<{ ordinal: string; excerpt: string }>; carried?: ReadonlyArray<{ ordinal: string; text: string }>; customInstructions?: string }, retryNoteChars: number): number {
+export function fixedPromptChars(input: { state: PromptState; ordinals: Array<{ ordinal: string; excerpt: string }>; openTurn?: string; carried?: ReadonlyArray<{ ordinal: string; text: string }>; customInstructions?: string }, retryNoteChars: number): number {
   return renderNarrativePrompt({ ...input, conversation: "", chunk: { index: 1, total: 1 } }).length + retryNoteChars;
 }
