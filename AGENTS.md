@@ -22,7 +22,7 @@ only on synthetic sessions (see [docs/evaluation.md](docs/evaluation.md)).
 
 ## Layout
 
-- `src/index.ts`: the extension entry (events, tools, the `/longhaul-report` command).
+- `src/index.ts`: the extension entry (events, tools, the `/longhaul-report` and `/longhaul-configure` commands).
 - `src/pass.ts`: one compaction pass; `src/carry.ts`, `src/render.ts`: the state and how it renders.
 - `src/ledger/`: commands, errors and the World, recorded by code. `src/learned*.ts`: Learned values.
 - `src/narrative/`: the model call that writes the Diff, its prompt, parsing, verification and routing.

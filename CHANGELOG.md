@@ -8,6 +8,14 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+### Added
+
+- `/longhaul-configure`: menus for preparing compactions in the background, the summarizer model (with the providers and
+  folders that may use it) and Lessons. No model call; it shows the change before saving, keeps every other key and leaves
+  a copy of the old file.
+- While there is no `longhaul.json`, pi shows one line about the command each time it starts in a terminal. Choosing *Keep
+  the defaults* in the menu saves an empty file and ends it. Headless runs never show it.
+
 ## [v1.8.1] - 2027-01-02
 
 ### Changed

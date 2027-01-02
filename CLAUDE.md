@@ -13,7 +13,7 @@ list adds who reads each part, so a change can update them in the same piece of 
   pi-session-affinity's `headers`, on purpose.
 - Environment variables `PI_COMPACTOR`, `PI_COMPACT_STATE_*` and `PI_COMPACTOR_STATE_LOADED` (set by Longhaul
   while loaded, so another compactor extension can defer to it).
-- The `/longhaul-report` command, the tools `longhaul_remember` and `longhaul_recall` and their parameters.
+- The `/longhaul-report` and `/longhaul-configure` commands, the tools `longhaul_remember` and `longhaul_recall` and their parameters.
 - Persisted transcript entries: `compaction-state.event`, `compaction-state.span`, `compaction-state.line`,
   `compaction-state.lesson` and the compaction entry's details. An older transcript must still resume.
 - The `longhaul:lesson` event on pi's event bus (version 1, README *Tools*), sent only with `lessons.enabled`.

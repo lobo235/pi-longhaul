@@ -24,7 +24,7 @@ a **Session state** that is:
 | The model's answer | A proposal: verified before anything is accepted. |
 | Transcript bytes read back from disk | Nothing. They may have been edited, synced or written by anything. |
 | Provider responses (usage numbers, errors) | Nothing beyond their type and range. |
-| `longhaul.json` in pi's agent dir | The user's own configuration. |
+| `longhaul.json` in pi's agent dir | The user's own configuration. Longhaul writes it only from `/longhaul-configure`, a command the user types, after showing the change; the model cannot run it. |
 
 ## Threats and defences
 
