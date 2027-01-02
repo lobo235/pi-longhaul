@@ -243,3 +243,18 @@ test("withEarlierTurns: on a switchover a value an earlier turn shows is kept wi
   assert.deepEqual(resolved.values, [{ name: "the parse time", value: "153 ms", source: "u1" }], "a wrong pointer to a real earlier value is still the value");
   assert.ok(merged.tainted.has("8090secret"), "an earlier turn's credential taints the span's values too");
 });
+
+test("spanTextsOf: a value read before the span's first user message is kept under the turn the span opens in", () => {
+  const messages = [{ role: "assistant", content: [{ type: "text", text: "the run took 166 ms" }] }, { role: "user", content: "[u2] ok" }] as never;
+  const named = [{ name: "run time", value: "166 ms", ref: "u1" }];
+  assert.equal(checkNamedValues(named, spanTextsOf(messages, "u1")).values.length, 1);
+  assert.equal(checkNamedValues(named, spanTextsOf(messages)).values.length, 0);
+});
+
+test("spanTextsOf: a credential given earlier in the turn the span opens in still refuses its value", () => {
+  const span = [{ role: "assistant", content: [{ type: "text", text: "sent 482917 to the panel, it answered ok" }] }] as never;
+  const before = [{ role: "user", content: "the door PIN is 482917, open it and test" }] as never;
+  const named = [{ name: "panel number", value: "482917", ref: "u1" }];
+  assert.equal(checkNamedValues(named, spanTextsOf(span, "u1")).values.length, 1);
+  assert.equal(checkNamedValues(named, spanTextsOf(span, "u1", before)).values.length, 0);
+});

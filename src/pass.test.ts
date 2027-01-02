@@ -595,3 +595,15 @@ test("runStatePass: a value the summarizer names from a turn, and that turn show
   assert.deepEqual((result.compaction.details as { learnedValues: unknown[] }).learnedValues[0], { name: "the suite time", value: "166 ms", source: "u1" });
   assert.doesNotMatch(result.compaction.summary, /9 passing/);
 });
+
+test("runStatePass: the model naming the opening request is no move: the request shows once, with its pointer, at any length", async () => {
+  for (const request of ["Build the importer and keep the exporter as it is", `Build the importer. ${"Keep every part working. ".repeat(60)}`.trim(), `fix this: ${"log line\n".repeat(2_000)}`.trim()]) {
+    const entries = branch();
+    (entries[0] as unknown as { message: { content: unknown } }).message.content = request;
+    const result = await runStatePass(inputOf(entries), answering({ objective: { messageRef: "u1" } }));
+    const { summary } = result.compaction;
+    assert.match(summary, /## Objective \(u1, unchanged since span \d+\)/, String(request.length));
+    assert.doesNotMatch(summary, /Goal \(u1/);
+    assert.equal(summary.split(request.slice(0, 18)).length, 2, "shown once");
+  }
+});

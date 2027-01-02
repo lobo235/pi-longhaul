@@ -332,3 +332,16 @@ test("validateNarrativeDiff: deciding to ask stays linear on a long message full
     assert.ok(elapsedMs < 500, `took ${Math.round(elapsedMs)} ms for ${filler.length} chars; quadratic was ~10 s`);
   }
 });
+
+test("validateNarrativeDiff: a long request named by its message is recorded whole, the same words code recorded, never a silent cut", () => {
+  const request = Array.from({ length: 40 }, (_, i) => `Requirement ${i}: keep part ${i} working.`).join(" ");
+  assert.ok(request.length > DEFAULT_CAPS.objectiveQuoteChars);
+  const result = validateNarrativeDiff({ narrative: "n", objective: { messageRef: "u1" }, corrections: [], lifts: [], decisions: [], deadEnds: [], now }, { ...ctx(), resolver: buildMessageIndex(chain([userEntry("m1", request)]), { commandIds: new Set(), errorIds: new Set() }) }, { required: [], textOf: () => request });
+  const set = result.events.find((event) => event.kind === "objective.set");
+  assert.equal(set?.kind === "objective.set" && set.quote.text, request);
+
+  const pasted = `fix this: ${"log line\n".repeat(2_000)}`.trim();
+  const resolver = buildMessageIndex(chain([userEntry("m1", pasted)]), { commandIds: new Set(), errorIds: new Set() });
+  const event = validateNarrativeDiff({ narrative: "n", objective: { messageRef: "u1" }, corrections: [], lifts: [], decisions: [], deadEnds: [], now }, { ...ctx(), resolver }, { required: [], textOf: () => pasted }).events.find((item) => item.kind === "objective.set");
+  assert.equal(event?.kind === "objective.set" && event.quote.text.length, 4_000, "a pasted log is not stored whole again at every move");
+});

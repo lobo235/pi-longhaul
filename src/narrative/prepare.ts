@@ -6,7 +6,9 @@
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { EXCERPT_CHARS, goalObjectiveOf, normalizeWs, skillInvocationOf, type IndexedUserMessage, type MessageIndex } from "../intent.ts";
+import { scrubCredentials } from "../credential-scrub.ts";
 import { closedWhole } from "../store/events.ts";
 
 /**
@@ -15,10 +17,15 @@ import { closedWhole } from "../store/events.ts";
  */
 export const SPAN_EXCERPT_CHARS = 240;
 
-export function spanExcerpt(text: string): string {
+/** A text's start on one line. Credentials go before the cut: half of one is a fragment no later scrub knows. */
+export function cutStart(text: string, chars: number): string {
   const flat = normalizeWs(text);
-  return flat.length <= SPAN_EXCERPT_CHARS ? flat : `${flat.slice(0, SPAN_EXCERPT_CHARS - 1).trimEnd()}…`;
+  if (flat.length <= chars) return flat;
+  const clean = normalizeWs(scrubCredentials(text).text);
+  return clean.length <= chars ? clean : `${clean.slice(0, chars - 1).trimEnd()}…`;
 }
+
+export const spanExcerpt = (text: string): string => cutStart(text, SPAN_EXCERPT_CHARS);
 
 export interface SpanInput {
   messages: AgentMessage[];
@@ -30,6 +37,10 @@ export interface SpanInput {
   carried?: string[];
   strippedThinkingBlocks: number;
   strippedThinkingChars: number;
+  /** The earlier message whose turn the span opens inside, when it does not open with a user message. */
+  openTurn?: string;
+  /** That turn up to the span: no source of a value, but a credential it shows is refused all the same (security.md T3). */
+  beforeSpan?: AgentMessage[];
 }
 
 /** Drop thinking blocks from assistant messages. */
@@ -96,13 +107,34 @@ function prefixed(message: AgentMessage & { content: unknown }, ordinal: string)
 export function listedExcerpt(text: string): string {
   const skill = skillInvocationOf(text);
   const goal = goalObjectiveOf(skill?.words ?? text);
-  if (goal) return `[/goal] ${normalizeWs(goal)}`.slice(0, EXCERPT_CHARS + 8);
+  if (goal) return `[/goal] ${cutStart(goal, EXCERPT_CHARS)}`;
   if (skill) return `${skillTag(skill.name)} ${skill.words ? spanExcerpt(skill.words) : "(no words of the user's own)"}`;
   return spanExcerpt(text);
 }
 
 function ordinalEntry(indexed: IndexedUserMessage): SpanInput["ordinals"][number] {
   return { ordinal: indexed.ordinal, excerpt: listedExcerpt(indexed.text), text: indexed.text };
+}
+
+/** A long turn is cut in the middle: what the span opens with then belongs to a message an earlier pass summarized. */
+function openTurnOf(span: AgentMessage[], index: MessageIndex): string | undefined {
+  const first = span[0];
+  if (!first || first.role === "user") return undefined;
+  return index.messages.filter((message) => message.timestamp < first.timestamp).at(-1)?.ordinal;
+}
+
+/** What came before the span in the turn it opens inside, from that turn's user message on; other extensions' messages count too. */
+export function openTurnBefore(branchEntries: readonly SessionEntry[], index: MessageIndex, span: Pick<SpanInput, "openTurn" | "messages">): AgentMessage[] {
+  const from = index.messages.find((message) => message.ordinal === span.openTurn)?.position;
+  if (from === undefined) return [];
+  const before: AgentMessage[] = [];
+  for (const entry of branchEntries.slice(from)) {
+    const timestamp = entry.type === "message" ? entry.message.timestamp : Date.parse(entry.timestamp);
+    if (timestamp === span.messages[0]?.timestamp) break;
+    if (entry.type === "message") before.push(entry.message as AgentMessage);
+    if (entry.type === "custom_message") before.push({ role: "custom", content: entry.content, timestamp } as unknown as AgentMessage);
+  }
+  return before;
 }
 
 export function prepareSpan(input: { messagesToSummarize: AgentMessage[]; turnPrefixMessages: AgentMessage[]; index: MessageIndex }): SpanInput {
@@ -117,7 +149,8 @@ export function prepareSpan(input: { messagesToSummarize: AgentMessage[]; turnPr
     ordinals.push(ordinalEntry(indexed));
     return prefixed(message, indexed.ordinal);
   });
-  return { messages, ...input.index.spanRefs(all), ordinals, strippedThinkingBlocks: stripped.strippedBlocks, strippedThinkingChars: stripped.strippedChars };
+  const openTurn = openTurnOf(all, input.index);
+  return { messages, ...(openTurn ? { openTurn } : {}), ...input.index.spanRefs(all), ordinals, strippedThinkingBlocks: stripped.strippedBlocks, strippedThinkingChars: stripped.strippedChars };
 }
 
 /** Carried messages are bounded: a long run of failed passes must not grow every later prompt without limit. */

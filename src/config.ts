@@ -15,7 +15,7 @@ import type { RouteHealthConfig } from "./narrative/route-health.ts";
 import { resolveConfigFileModelSpec } from "./narrative/routing.ts";
 import { resolveSummarizerHeaders, type SummarizerHeaders } from "./narrative/summarizer-headers.ts";
 import { DEFAULT_TURNS_POLICY, resolveTurnsPolicy, type TurnsPolicy } from "./narrative/turns/policy.ts";
-import { DEFAULT_CAPS, type Caps } from "./store/events.ts";
+import { DEFAULT_CAPS, SMALL_CAPS, type Caps } from "./store/events.ts";
 import { DEFAULT_NEAR_DUPLICATE_THRESHOLD } from "./store/near-duplicate.ts";
 import { DEFAULT_CLAIM_PATTERNS, type ClaimKind, type ClaimPattern } from "./world.ts";
 
@@ -56,6 +56,8 @@ export interface StateConfig {
   /** Kept-window thinking (kept-window.ts): unset strips only on a verified API. */
   keptWindowThinking?: KeptWindowThinking;
   lessons: LessonsConfig;
+  /** Ask the summarizer shortly before the context is full, in the background (prepare-ahead.ts). */
+  prepareAhead: boolean;
 }
 
 export type ReadFileFn = () => string | undefined;
@@ -91,10 +93,28 @@ function numberIn(value: unknown, fallback: number, min: number, max: number, in
   return integer && !Number.isInteger(value) ? fallback : value;
 }
 
-function mergeCaps(raw: unknown): Caps {
+/** A tenth of the window, at about 4 characters a token. */
+const WINDOW_CHARS = 0.1 * 4;
+
+/**
+ * The default caps for a model's window: the state takes at most about a tenth of it, never under SMALL_CAPS. What a
+ * larger state has room for is files and learned values: in replays those were what the session used again, and more
+ * old decisions were not.
+ */
+function capsFor(contextWindow: number | undefined, ownHardChars: number | undefined): Caps {
+  const fitting = contextWindow ? Math.round(Math.min(DEFAULT_CAPS.hardChars, Math.max(SMALL_CAPS.hardChars, contextWindow * WINDOW_CHARS))) : DEFAULT_CAPS.hardChars;
+  // Files and learned values are never cut to fit: at a lower cap of the user's own they would push decisions and rules out.
+  const hardChars = Math.max(SMALL_CAPS.hardChars, Math.min(fitting, ownHardChars ?? fitting));
+  const share = (hardChars - SMALL_CAPS.hardChars) / (DEFAULT_CAPS.hardChars - SMALL_CAPS.hardChars);
+  const scaled = (key: "filesChars" | "learnedChars") => Math.round(SMALL_CAPS[key] + share * (DEFAULT_CAPS[key] - SMALL_CAPS[key]));
+  return { ...DEFAULT_CAPS, hardChars, filesChars: scaled("filesChars"), learnedChars: scaled("learnedChars") };
+}
+
+function mergeCaps(raw: unknown, contextWindow: number | undefined): Caps {
   const source = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-  const caps = { ...DEFAULT_CAPS };
-  for (const key of Object.keys(DEFAULT_CAPS) as Array<keyof Caps>) caps[key] = numberIn(source[key], DEFAULT_CAPS[key], CAP_FLOORS[key], 1_000_000);
+  const ownHardChars = numberIn(source.hardChars, 0, CAP_FLOORS.hardChars, 1_000_000) || undefined;
+  const caps = capsFor(contextWindow, ownHardChars);
+  for (const key of Object.keys(DEFAULT_CAPS) as Array<keyof Caps>) caps[key] = numberIn(source[key], caps[key], CAP_FLOORS[key], 1_000_000);
   return caps;
 }
 
@@ -129,10 +149,11 @@ function namesOf(raw: unknown): string[] {
   return raw.flatMap((item) => (typeof item === "string" && item.trim() ? [item.trim()] : []));
 }
 
-export function resolveStateConfig(readConfig: ReadFileFn): StateConfig {
+/** `contextWindow` is the session model's, in tokens; without one the caps are a large window's. */
+export function resolveStateConfig(readConfig: ReadFileFn, contextWindow?: number): StateConfig {
   const source = parseObject(readConfig());
   return {
-    caps: mergeCaps(source.caps),
+    caps: mergeCaps(source.caps, contextWindow),
     claimPatterns: claimPatternsOf(source.claimPatterns),
     rememberPerSpan: numberIn(source.rememberPerSpan, DEFAULT_REMEMBER_PER_SPAN, 1, 50),
     coldSliceCaps: coldSliceCapsOf(source.coldSliceCaps),
@@ -146,6 +167,7 @@ export function resolveStateConfig(readConfig: ReadFileFn): StateConfig {
     localOnlyRoots: namesOf(source.localOnlyRoots),
     summarizerHeaders: resolveSummarizerHeaders(source.summarizerHeaders),
     lessons: lessonsOf(source.lessons),
+    prepareAhead: source.prepareAhead === true,
     ...(source.keptWindowThinking === "strip" || source.keptWindowThinking === "keep" ? { keptWindowThinking: source.keptWindowThinking } : {}),
   };
 }

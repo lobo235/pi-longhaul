@@ -45,7 +45,7 @@ test("fitToHardCap: under the cap nothing changes", () => {
   assert.deepEqual(result.state, state);
 });
 
-test("fitToHardCap: retires in the order work log, decisions, dead ends, one at a time, oldest first", () => {
+test("fitToHardCap: retires the work log, then decisions and dead ends, one at a time, oldest first", () => {
   // 6 work-log lines, 3 decisions, 2 dead ends, 2 rules: 500 + 100*13 = 1800. Down to 1500 drops exactly the 3 oldest
   // lines, never the 3 newest (the floor: see the next test).
   const state = withWorkLog(fullState(), 6);
@@ -55,9 +55,18 @@ test("fitToHardCap: retires in the order work log, decisions, dead ends, one at 
   assert.deepEqual(activeWorkLog(result.state).map((line) => line.span), [4, 5, 6]);
   assert.equal(result.state.retired.workLog, 3);
   assert.equal(result.exhausted, false);
-  // Further down, decisions go before dead ends.
+  // Further down, a decision goes before a dead end of the same span.
   const deeper = fitToHardCap(state, { ...DEFAULT_CAPS, hardChars: 1200 }, measure);
   assert.deepEqual(deeper.retired, { workLog: 3, decisions: 3, deadEnds: 0 });
+});
+
+test("fitToHardCap: decisions and dead ends retire together by age, so the newest decision outlives an old dead end", () => {
+  const state = fullState();
+  state.decisions.forEach((item, i) => { item.span = i + 2; });
+  state.deadEnds.forEach((item, i) => { item.span = i + 1; });
+  const result = fitToHardCap(state, { ...DEFAULT_CAPS, hardChars: measure(state) - 300 }, measure);
+  assert.deepEqual(result.retired, { workLog: 0, decisions: 1, deadEnds: 2 });
+  assert.equal(result.state.decisions.at(-1)!.retired ?? false, false);
 });
 
 test("fitToHardCap: the work log never retires to empty — the newest WORKLOG_FLOOR lines stay and decisions retire instead", () => {

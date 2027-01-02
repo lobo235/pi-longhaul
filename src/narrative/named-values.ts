@@ -107,16 +107,17 @@ function credentialTokensIn(messages: readonly AgentMessage[]): Set<string> {
  * span's credential tokens. Those are taken from every message, sources or not: a password a web page showed is no
  * more a value than one the user typed.
  */
-export function spanTextsOf(messages: AgentMessage[]): SpanTexts {
+export function spanTextsOf(messages: AgentMessage[], openTurn?: string, beforeSpan: readonly AgentMessage[] = []): SpanTexts {
   // A wrong pointer inside the span is repaired at the turn that really holds the value: the model sees the whole span
   // tagged, but it still miscites turns often enough that dropping the value was the commonest loss of a real week
   // (43 of 109 rejected fields), and the value itself was verified verbatim in ANOTHER turn of the same span. The
   // repair is not weaker than the original check: checkAt re-runs every test (shape, name, credential lines, taint) on
   // the holder turn before the value is kept.
-  return turnTextsOf((messages as unknown as Rec[]).map((message) => {
-    const tag = message.role === "user" ? /^\[(u\d+)\] /.exec(textsIn(message)[0] ?? "")?.[1] : undefined;
+  // A span cut inside a long turn opens with that turn's own steps (prepare.ts openTurn): without its ordinal every value in them was refused.
+  return turnTextsOf([...beforeSpan.map((message) => ({ message, taintOnly: true })), ...(messages as unknown as Rec[]).map((message, position) => {
+    const tag = message.role === "user" ? /^\[(u\d+)\] /.exec(textsIn(message)[0] ?? "")?.[1] : position === 0 ? openTurn : undefined;
     return { message: message as unknown as AgentMessage, ...(tag ? { ordinal: tag } : {}) };
-  }));
+  })]);
 }
 
 /**

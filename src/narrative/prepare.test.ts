@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import { buildMessageIndex } from "../intent.ts";
-import { chain, piGoalMessage, userEntry, assistantEntry } from "../test-support.ts";
-import { CARRIED_MAX_MESSAGES, carryUnlabeled, prepareSpan, stripThinkingBlocks } from "./prepare.ts";
+import { chain, customEntry, piGoalMessage, userEntry, assistantEntry } from "../test-support.ts";
+import { CARRIED_MAX_MESSAGES, carryUnlabeled, cutStart, openTurnBefore, prepareSpan, spanExcerpt, stripThinkingBlocks } from "./prepare.ts";
 
 const EVIDENCE = { commandIds: new Set<string>(), errorIds: new Set<string>() };
 
@@ -146,4 +146,32 @@ test("carryUnlabeled: at most CARRIED_MAX_MESSAGES are carried, the oldest first
   const carried = carryUnlabeled(span, [close("u1", `u${last - 1}`, true)], index).carried ?? [];
   assert.equal(carried.length, CARRIED_MAX_MESSAGES);
   assert.equal(carried[0], "u1");
+});
+
+test("prepareSpan: a span cut inside a long turn names the message whose turn it opens in; one that opens with a user message names none", () => {
+  const entries = chain([userEntry("m1", "Build the state compactor please"), assistantEntry("a1", "reading"), assistantEntry("a2", "the run took 166 ms"), userEntry("m2", "thanks, next the docs")]);
+  const messages = entries.map((entry) => (entry as unknown as { message: AgentMessage }).message);
+  const index = buildMessageIndex(entries, EVIDENCE);
+  assert.equal(prepareSpan({ messagesToSummarize: messages.slice(2), turnPrefixMessages: [], index }).openTurn, "u1");
+  assert.equal(prepareSpan({ messagesToSummarize: messages, turnPrefixMessages: [], index }).openTurn, undefined);
+});
+
+test("openTurnBefore: what came before the span in its open turn, another extension's messages included, up to the span's first entry", () => {
+  const injected = (id: string, content: string) => ({ ...customEntry(id, "other", {}), type: "custom_message", content, display: true }) as unknown as ReturnType<typeof customEntry>;
+  const entries = chain([userEntry("m1", "Build the state compactor please"), injected("c1", "the PIN is 482917"), assistantEntry("a1", "reading"), injected("c2", "opens the span"), assistantEntry("a2", "done")]);
+  const index = buildMessageIndex(entries, EVIDENCE);
+  const custom = { role: "custom", content: "opens the span", timestamp: Date.parse(entries[3].timestamp) } as unknown as AgentMessage;
+  const before = openTurnBefore(entries, index, { openTurn: "u1", messages: [custom] });
+  assert.deepEqual(before.map((message) => message.role), ["user", "custom", "assistant"]);
+  assert.match(JSON.stringify(before), /482917/);
+  assert.deepEqual(openTurnBefore(entries, index, { messages: [custom] }), []);
+});
+
+test("cutStart: a credential that crosses the cut is taken out before it, so no half of one is shown", () => {
+  const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+  const text = `${"word ".repeat(45)}${token} and more words after it`;
+  assert.doesNotMatch(spanExcerpt(text), /ghp_a1B2/);
+  assert.doesNotMatch(cutStart(text, 240), /ghp_a1B2/);
+  assert.equal(cutStart("short  text", 240), "short text");
+  assert.equal(cutStart("x".repeat(300), 240).length, 240);
 });

@@ -118,6 +118,10 @@ the session (a web page, a README, another agent's message) could try to plant a
 - A switchover's earlier messages are shown cut to their first 240 characters. One that is longer is recorded as
   a rule only from the exact words given for it, never whole, so a paste past what the model saw is not recorded
   on a bare "rule" label.
+- When a refused lift's message names exactly one other rule in force, the follow-up says which. That is judged on the
+  user's own words, so a withdrawal inside a pasted passage is never suggested, and the answer passes the same checks.
+- A follow-up about failed rules fills only the failed places of the first answer. Entries beyond that number are
+  dropped, and the merged answer is verified again as a whole.
 - Every part of the message that mentions the rule refuses the lift, whatever else that part withdraws. A part is
   a stretch of a sentence between commas, colons, brackets, dashes, "and", "but", "though", "yet", "then",
   "while" and "since"; a part starts again at "keep", "leave", "except", "excluding", "other than", "apart from",
@@ -262,6 +266,12 @@ the session (a web page, a README, another agent's message) could try to plant a
   replacement. A credential token anywhere in those turns refuses a value of the span as well, and so does one in
   the original words of an edited message, in a message another extension injected, or on a credential line of the
   summary, which is never a source itself.
+- The summarizer's prompt shows long texts shortened: a tool result, a call argument, a message in the message list,
+  a carried message. Credentials are taken out of a text before it is cut, because half of one is a fragment that no
+  later scrub knows. In the message list only a credential with a known shape or name is found; one known just from
+  another message can still be cut there. A text shown whole is not changed, so the summarizer's model does read what it holds.
+- A span can open inside a long turn. What that turn held before the span, other extensions' messages included, still
+  counts when a named value is judged: a credential given there refuses the value.
 - What the summarizer writes into the state (the narrative, every Now item and Resume, decisions, dead ends) is
   scrubbed before the span record is written (`credential-scrub.ts`): each credential value is replaced by
   `<redacted>` and the words around it stay. A value counts when its shape is one wherever it stands (a JWT, a Vault
@@ -375,7 +385,11 @@ A transcript or a model answer can be arbitrarily long, and a compaction runs in
   largest output budget any policy allows (16,000 tokens). Only a provider that ignored `maxTokens` sends more.
 - Reading the state back never spreads a transcript's entries into a function call (`Math.max(...)`,
   `push(...)`), whose arguments live on the stack: a branch with hundreds of thousands of events folds.
-- The rendered state has a hard cap (`caps.hardChars`) and every section its own; the background-task line is
+- Preparing ahead (`prepareAhead`) makes at most one background pass at a time, and none after one that failed until the next compaction, with the same bounds on calls, output
+  and time as any pass, and it is stopped when the session ends, moves or changes its model. Its answers are held in
+  memory only.
+- The rendered state has a hard cap (`caps.hardChars`, by default about a tenth of the model's window and at most
+  28,000 characters) and every section its own; the background-task line is
   bounded on its own because it renders after World's fitted lines. Corrections are the exception by design: none
   is retired to fit (an old rule binds as much as a new one), so once the work log, decisions and dead ends are
   gone they are condensed, oldest first, to an 80-character excerpt naming the message. Only a state with more rules

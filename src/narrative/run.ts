@@ -24,7 +24,8 @@ import { spanTextsOf, withEarlierTurns, type SpanTexts } from "./named-values.ts
 import { validateNarrativeDiff, type FieldError, type LabelQuestion, type Labelling } from "./validate.ts";
 import { isContextOverflowMessage } from "./fit.ts";
 import { renderWarmPrompt, WARM_HEAD, warmFits, type WarmBase } from "./warm.ts";
-import { extractJsonCandidate } from "./parse.ts";
+import { extractJsonCandidate, type ParseResult } from "./parse.ts";
+import { mergeRuleFix, renderRuleFix } from "./rule-fix.ts";
 import { labelOf } from "./message-labels.ts";
 import { addCallUsage, EMPTY_PASS_USAGE } from "./usage.ts";
 
@@ -134,13 +135,13 @@ function labellingOf(run: Run, conversation: string, chunkIndex: number): Labell
   // In message order, so a rule is recorded before a later message's label lifts it.
   const known = [...new Set([...seed, ...cut, ...span])].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
   const seedOwned = chunkIndex === 1 || run.warm !== undefined;
-  return { required: [...new Set([...first, ...(run.warm ? span : span.filter((ordinal) => tagged.has(ordinal)))])], known, textOf: (ordinal) => texts.get(ordinal), spanTexts, shownChars: (ordinal) => (cut.has(ordinal) ? SEED_CONTEXT_EXCERPT_CHARS : undefined), ...(seed.length ? { seed, seedOwned } : {}) };
+  return { required: [...new Set([...first, ...(run.warm ? span : span.filter((ordinal) => tagged.has(ordinal)))])], known, textOf: (ordinal) => texts.get(ordinal), messageOf: (ordinal) => texts.get(ordinal) ?? (/^u\d+$/.test(ordinal) ? run.input.userTextOf?.(ordinal) : undefined), spanTexts, shownChars: (ordinal) => (cut.has(ordinal) ? SEED_CONTEXT_EXCERPT_CHARS : undefined), ...(seed.length ? { seed, seedOwned } : {}) };
 }
 
 /** The span's turn texts, and on a switchover the earlier turns, built only when an answer names a value. */
 function lazySpanTexts(run: Run): () => SpanTexts {
   let built: SpanTexts | undefined;
-  return () => (built ??= withEarlierTurns(spanTextsOf(run.input.span.messages), run.input.earlierTurns?.()));
+  return () => (built ??= withEarlierTurns(spanTextsOf(run.input.span.messages, run.input.span.openTurn, run.input.span.beforeSpan), run.input.earlierTurns?.()));
 }
 
 function validateAttempt(run: Run, diff: NarrativeDiff, state: SessionState, chunk: { index: number; conversation: string }) {
@@ -156,10 +157,24 @@ function acceptedOutcome(chunk: number, diff: NarrativeDiff, validated: ReturnTy
   return { diff, events: validated.events, rejected: dropped.map((error) => ({ chunk, path: error.path, rejection: error.rejection, final: true })), state: validated.state, model, ...(validated.values ? { values: validated.values } : {}), ...(validated.withdrawn ? { withdrawn: validated.withdrawn } : {}), ...(validated.questions ? { questions: validated.questions } : {}) };
 }
 
+/** The chunk's prompt as the first call sends it: every later call on the chunk repeats it, so a prefix cache serves it. */
+function promptOf(run: Run, chunk: { index: number; conversation: string }, total: number, retryNote?: string): string {
+  const shared = { state: run.input.promptState, ordinals: run.input.span.ordinals, openTurn: run.input.span.openTurn, carried: carriedOf(run.input.span), customInstructions: run.input.customInstructions, retryNote };
+  return run.warm ? renderWarmPrompt(shared) : run.stages.render({ ...shared, conversation: chunk.conversation, chunk: { index: chunk.index, total } });
+}
+
+/** A reply to the rule fix (rule-fix.ts), read as the kept answer with the fixed entries in it. */
+function fixedAnswer(kept: NarrativeDiff, errors: FieldError[], text: string, trace: CallTrace): ParseResult {
+  const diff = mergeRuleFix(kept, errors, text);
+  trace.fix = diff ? "answered" : "unreadable";
+  if (diff) trace.verdict = "diff";
+  return diff ? { ok: true, diff, prose: "" } : { ok: false, reason: "schema", detail: "the reply answered none of the rule errors" };
+}
+
 /**
- * The retry ladder for one chunk. An answer that parsed is kept as the fallback while a retry tries
- * to rescue its field errors, so a retry that fails to parse at all costs the rescue, never the
- * answer: the chunk lands with the earlier answer's errors dropped instead of going missing.
+ * The retry ladder for one chunk. An answer that does not parse is asked for again in full. One that parsed is kept,
+ * and a second call asks only for the rules that failed in it (rule-fix.ts), so a reply nobody can read costs the
+ * rescue, never the answer: the chunk lands with the answer's errors dropped instead of going missing.
  */
 async function runChunk(run: Run, chunk: { index: number; conversation: string }, total: number, state: SessionState): Promise<ChunkOutcome> {
   let retryNote: string | undefined;
@@ -179,8 +194,8 @@ async function runChunk(run: Run, chunk: { index: number; conversation: string }
   const finish = async (chosen: { outcome: ChunkOutcome; trace: CallTrace }): Promise<ChunkOutcome> => used(lastThrew ? chosen : await askReplacements(run, chunk, total, state, chosen));
   let calls = 1 + run.input.policy.fixableRetries;
   for (let attempt = 1; attempt <= calls; attempt++) {
-    const shared = { state: run.input.promptState, ordinals: run.input.span.ordinals, carried: carriedOf(run.input.span), customInstructions: run.input.customInstructions, retryNote };
-    const prompt = run.warm ? renderWarmPrompt(shared) : run.stages.render({ ...shared, conversation: chunk.conversation, chunk: { index: chunk.index, total } });
+    const kept = fallback?.outcome.diff;
+    const prompt = kept && retryNote ? renderRuleFix(promptOf(run, chunk, total), retryNote) : promptOf(run, chunk, total, retryNote);
     const result = await callWithRoute(run, prompt, chunk.index, attempt, ranOut);
     const trace = run.calls[run.calls.length - 1];
     if ("thrown" in result) trace.errors.push(String(result.thrown.message));
@@ -188,24 +203,27 @@ async function runChunk(run: Run, chunk: { index: number; conversation: string }
     if (run.warm && trace.errors.some(isContextOverflowMessage)) return { events: [], rejected: [], state, reason: "empty", warmOverflow: true };
     lastThrew = "thrown" in result;
     if ("thrown" in result) { lastReason = "empty"; continue; }
-    if (!result.parsed.ok) trace.errors.push(result.parsed.detail);
-    ranOut = !result.parsed.ok && trace.stopReason === "length";
-    const validated = result.parsed.ok ? validateAttempt(run, result.parsed.diff, state, chunk) : undefined;
+    const parsed = kept ? fixedAnswer(kept, previousErrors, result.text ?? "", trace) : result.parsed;
+    if (!parsed.ok) trace.errors.push(parsed.detail);
+    ranOut = !parsed.ok && trace.stopReason === "length";
+    const validated = parsed.ok ? validateAttempt(run, parsed.diff, state, chunk) : undefined;
     const fieldErrors = validated?.errors ?? [];
     trace.fieldErrors = fieldErrors.map((error) => `${error.path}: ${error.rejection.code}${"reason" in error.rejection ? ` (${error.rejection.reason})` : ""}`);
     trace.rescued = previousErrors.filter((previous) => !fieldErrors.some((error) => error.path === previous.path)).length;
     const replacedAsked = fieldErrors.some((error) => error.rejection.code === "lift-replaced" && !previousErrors.some((previous) => previous.path === error.path && previous.rejection.code === "lift-replaced"));
     if (attempt === calls && calls === 1 + run.input.policy.fixableRetries && replacedAsked) calls++;
-    const next = decideNextStep({ parsed: result.parsed, fieldErrors, attempt, policy: { ...run.input.policy, fixableRetries: calls - 1 }, noteChars: run.input.policy.retryNoteChars });
-    if (validated && result.parsed.ok) {
-      const accepted = { outcome: acceptedOutcome(chunk.index, result.parsed.diff, validated, result.model), trace };
+    const next = decideNextStep({ parsed, fieldErrors, attempt, policy: { ...run.input.policy, fixableRetries: calls - 1 }, noteChars: run.input.policy.retryNoteChars });
+    if (validated && parsed.ok) {
+      const accepted = { outcome: acceptedOutcome(chunk.index, parsed.diff, validated, result.model), trace };
       if (next.step === "accept") return finish(accepted);
       fallback = accepted;
     }
     if (next.step === "give-up") return fallback ? finish(fallback) : { events: [], rejected: [], state, reason: next.reason, model: result.model };
+    // An unreadable reply to the rule fix: the same errors are asked again.
+    if (kept && !parsed.ok) continue;
     retryNote = next.step === "retry-with-note" ? next.note : undefined;
     previousErrors = fieldErrors;
-    if (!result.parsed.ok) lastReason = result.parsed.reason;
+    if (!parsed.ok) lastReason = parsed.reason;
   }
   return fallback ? finish(fallback) : { events: [], rejected: [], state, reason: lastReason };
 }
@@ -220,8 +238,7 @@ async function askReplacements(run: Run, chunk: { index: number; conversation: s
   const kept = chosen.outcome.diff;
   const questions = wholeQuestions(chosen.outcome.questions ?? [], run.input.policy.retryNoteChars);
   if (questions.length === 0 || !kept) return chosen;
-  const shared = { state: run.input.promptState, ordinals: run.input.span.ordinals, carried: carriedOf(run.input.span), customInstructions: run.input.customInstructions };
-  const base = run.warm ? renderWarmPrompt(shared) : run.stages.render({ ...shared, conversation: chunk.conversation, chunk: { index: chunk.index, total } });
+  const base = promptOf(run, chunk, total);
   const example = JSON.stringify({ [questions[0].ordinal]: "rule" });
   const prompt = `${base}\n<label-question>\nYour answer is kept as it stands. For each message below, answer "rule and lifts <target>" only when the user's own words in it withdraw the rule named; otherwise answer "rule". Quoted or pasted text does not withdraw a rule. Do not answer again in full: answer only these questions, as a JSON object such as ${example}, and nothing else.\n${questions.map((question) => question.text).join("\n")}\n</label-question>\n`;
   const attempt = run.calls.filter((trace) => trace.chunk === chunk.index).length + 1;
@@ -296,7 +313,7 @@ async function planAndRun(run: Run, fixedChars: number): Promise<{ plan: ReturnT
   const { input, stages } = run;
   const contextWindow = input.model?.contextWindow ?? 0;
   const outputBudget = input.model ? planReasoning(input.model, input.policy.outputTokens).maxTokens : input.policy.outputTokens;
-  const plan = run.warm ? { chunks: [{ index: 1, conversation: "", messageCount: input.span.messages.length, capped: false }], total: 1, truncated: false } : stages.plan({ messages: input.span.messages, fixedChars, outputBudget, contextWindow, maxChunks: input.policy.maxChunks });
+  const plan = run.warm ? { chunks: [{ index: 1, conversation: "", messageCount: input.span.messages.length, capped: false }], total: 1, truncated: false } : stages.plan({ messages: input.span.messages, before: input.span.beforeSpan, fixedChars, outputBudget, contextWindow, maxChunks: input.policy.maxChunks });
   run.prepareMs ??= run.now() - run.started;
   const outcomes: ChunkOutcome[] = [];
   let state = input.state;
@@ -317,7 +334,7 @@ export async function runNarrativeCall(input: NarrativeInput, deps: NarrativeDep
   if (!input.model) return emptyOutcome(run, "narrative-less", "no-model", started, 0);
   if (!input.routeAvailable && !input.fallbackModel) return emptyOutcome(run, "narrative-less", "route-skipped", started, 0);
   try {
-    const fixedChars = fixedPromptChars({ state: input.promptState, ordinals: input.span.ordinals, carried: carriedOf(input.span), customInstructions: input.customInstructions }, input.policy.retryNoteChars);
+    const fixedChars = fixedPromptChars({ state: input.promptState, ordinals: input.span.ordinals, openTurn: input.span.openTurn, carried: carriedOf(input.span), customInstructions: input.customInstructions }, input.policy.retryNoteChars);
     run.warm = input.warm && warmFits(input.warm, fixedChars + WARM_HEAD.length, planReasoning(input.model, input.policy.outputTokens).maxTokens, input.model.contextWindow) ? input.warm : undefined;
     let { plan, outcomes } = await planAndRun(run, fixedChars);
     if (outcomes.some((outcome) => outcome.warmOverflow)) {

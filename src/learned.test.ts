@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { carryLearnedValues, learnedValues, renderLearnedSection, sanitizeLearnedValues, UNNAMED_LEARNED_SHOWN } from "./learned.ts";
+import { carryLearnedValues, learnedValues, renderLearnedSection, sanitizeLearnedValues } from "./learned.ts";
 
 type Message = Record<string, unknown>;
 const user = (text: string): Message => ({ role: "user", content: text });
@@ -305,15 +305,14 @@ test("a secret file opened with the read tool, and a few more secret readers, te
   }
 });
 
-test("renderLearnedSection: named values lead and unnamed ones are capped, so pointers cannot own the budget", () => {
+test("renderLearnedSection: named values lead and unnamed ones fill only the room left", () => {
   const unnamed = Array.from({ length: 20 }, (_, i) => ({ value: `abc1234${i}`, source: `C${100 + i}` }));
   const named = [{ value: "336384", source: "u32", name: "the context cap" }, { value: "3.0 MB", source: "u28", name: "repo size" }];
-  const section = renderLearnedSection([...unnamed, ...named], 1500);
+  const section = renderLearnedSection([...unnamed, ...named], 300);
   const lines = section.slice(1);
   assert.equal(lines[0], "- 336384 (u32; the context cap)", "a named value leads");
   assert.equal(lines[1], "- 3.0 MB (u28; repo size)");
-  const unnamedShown = lines.filter((line) => !line.includes("; "));
-  assert.equal(unnamedShown.length, UNNAMED_LEARNED_SHOWN);
-  assert.match(section[0], /; 10 more not shown\)$/, "the cap is reported, not silent");
-  assert.ok(section.join("\n").length < 1000, `${section.join("\n").length} chars`);
+  assert.ok(lines.length > 2 && lines.join("\n").length < 300, `${lines.length} lines`);
+  assert.match(section[0], new RegExp(`; ${22 - lines.length} more not shown\\)$`), "what is left out is counted");
+  assert.equal(renderLearnedSection([...unnamed, ...named], 5000).length, 23, "with room, all of them");
 });

@@ -5,12 +5,13 @@
  */
 import { describeRejection, type Rejection, type StateEvent } from "../store/events.ts";
 import { activeCorrections, type SessionState } from "../store/project.ts";
+import { OWN_WORDS_CHARS, ownWords } from "../store/own-words.ts";
 import { applyProposals, type Proposal, type VerifyContext } from "../store/verify.ts";
 import type { LearnedValue } from "../learned.ts";
-import { normalizeWs, quotableText } from "../intent.ts";
-import { labelProposals, liftNamesRule, ruleLabelProblem, ruleWordsUsed, readLabels, type Label } from "./message-labels.ts";
+import { normalizeWs, quotableText, withoutCutMarker } from "../intent.ts";
+import { labelProposals, liftNamesRule, ruleLabelProblem, ruleWordsUsed, readLabels, RULE_WHOLE_CHARS, type Label } from "./message-labels.ts";
 import { checkNamedValues, type SpanTexts } from "./named-values.ts";
-import type { NarrativeDiff } from "./types.ts";
+import { TEXT_CHARS, type NarrativeDiff } from "./types.ts";
 
 export interface FieldError {
   path: string;
@@ -44,6 +45,8 @@ export interface Labelling {
   required: readonly string[];
   known?: readonly string[];
   textOf: (ordinal: string) => string | undefined;
+  /** Any user message of the session, for words code copies; the labels judge only `textOf`. */
+  messageOf?: (ordinal: string) => string | undefined;
   /** The span's turn texts and credential tokens (named-values.ts spanTextsOf), which a named value is checked against, built on first use; absent = no values kept. */
   spanTexts?: () => SpanTexts;
   /** How many characters of a message the model was shown, when it saw only the start (a switchover's earlier messages). */
@@ -58,9 +61,38 @@ export interface Labelling {
   seedOwned?: boolean;
 }
 
+/**
+ * A rule copied from the state shown to the model ends in the cut marker when it is long, and the cut may fall before
+ * its exception: the rule the state holds, or a short message whole, takes its place. Anything else keeps the marker,
+ * which no message holds, so the rule is asked about.
+ */
+function withWholeRules(diff: NarrativeDiff, ctx: VerifyContext, labelling: Labelling | undefined): NarrativeDiff {
+  const whole = (item: NarrativeDiff["corrections"][number]) => {
+    const opening = normalizeWs(withoutCutMarker(item.text));
+    if (opening === normalizeWs(item.text)) return item;
+    const held = ctx.state.corrections.find((rule) => normalizeWs(rule.quote.text).startsWith(opening))?.quote;
+    if (held) return { messageRef: held.ordinal, text: withoutCutMarker(held.text) };
+    const message = quotableText((labelling?.messageOf ?? labelling?.textOf)?.(item.messageRef) ?? "").trim();
+    return message.length <= RULE_WHOLE_CHARS && normalizeWs(message).includes(opening) ? { ...item, text: message } : item;
+  };
+  return { ...diff, corrections: diff.corrections.map(whole) };
+}
+
+/** The request's words: the model's when the user wrote them, else those of the message it names, copied by code (the renderer shows the start and points at the rest). */
+function withRequestWords(diff: NarrativeDiff, ctx: VerifyContext, labelling: Labelling | undefined): NarrativeDiff {
+  const { objective } = diff;
+  if (!objective) return diff;
+  const { doneWhen, ...request } = objective;
+  // Words nobody wrote cost that part only, never the move to a new request.
+  const acceptance = doneWhen && ctx.resolver.resolve(doneWhen.text, doneWhen.messageRef).ok ? { doneWhen } : {};
+  const named = (labelling?.messageOf ?? labelling?.textOf)?.(objective.messageRef);
+  if (named === undefined || (objective.text && ctx.resolver.resolve(objective.text, objective.messageRef).ok)) return { ...diff, objective: { ...request, ...acceptance } };
+  return { ...diff, objective: { ...request, text: quotableText(named).trim().slice(0, TEXT_CHARS), ...acceptance } };
+}
+
 export function proposalsOf(diff: NarrativeDiff): Array<{ path: string; proposal: Proposal }> {
   const out: Array<{ path: string; proposal: Proposal }> = [];
-  if (diff.objective) out.push({ path: "objective", proposal: { kind: "objective", ref: diff.objective.messageRef, text: diff.objective.text, doneWhen: diff.objective.doneWhen ? { ref: diff.objective.doneWhen.messageRef, text: diff.objective.doneWhen.text } : undefined } });
+  if (diff.objective) out.push({ path: "objective", proposal: { kind: "objective", ref: diff.objective.messageRef, text: diff.objective.text ?? "", doneWhen: diff.objective.doneWhen ? { ref: diff.objective.doneWhen.messageRef, text: diff.objective.doneWhen.text } : undefined } });
   diff.corrections.forEach((item, i) => out.push({ path: `corrections[${i}]`, proposal: { kind: "correction", ref: item.messageRef, text: item.text } }));
   diff.lifts.forEach((item, i) => out.push({ path: `lifts[${i}]`, proposal: { kind: "lift", target: item.target, ref: item.messageRef, text: item.text } }));
   diff.decisions.forEach((item, i) => out.push({ path: `decisions[${i}]`, proposal: { kind: "decision", text: item.text, evidence: item.evidence } }));
@@ -183,7 +215,7 @@ function earlierLifts(labels: Map<string, Label>, known: readonly string[], stat
 
 /** `labelling` absent (a caller that predates labels): labels are neither required nor read. */
 export function validateNarrativeDiff(diff: NarrativeDiff, ctx: VerifyContext, labelling?: Labelling): ValidatedDiff {
-  const own = proposalsOf(withKnownEvidence(diff, ctx));
+  const own = proposalsOf(withKnownEvidence(withWholeRules(withRequestWords(diff, ctx, labelling), ctx, labelling), ctx));
   const labelled = labelling ? labelEntries(diff, labelling, ctx.state) : { entries: [], errors: [], withdrawn: [], labels: new Map<string, Label>() };
   // After the objective, before the diff's own corrections: a rule labeled here wins over the same rule restated there.
   const entries = [...own.slice(0, diff.objective ? 1 : 0), ...labelled.entries, ...own.slice(diff.objective ? 1 : 0)];
@@ -236,26 +268,14 @@ function replacementQuestions(labels: ReadonlyMap<string, Label>, state: Session
   return questions;
 }
 
-/** A quoted passage this many words long or more is someone else's text; a shorter one names a thing ("the "tabs" rule"). */
-const QUOTED_PASSAGE_WORDS = 6;
-
-/** A message is masked on this many characters: a rule's words past it are not asked about (security.md T4). */
-const OWN_WORDS_CHARS = 32_000;
-
 /**
- * A message with what it quotes blanked: fenced blocks, blockquoted lines, and quoted passages in straight, curly,
- * German or guillemet marks, or inline code. A heuristic, not a boundary: a stray mark shifts the pairing. Each quoted
- * class excludes its own opening mark, so an unmatched one fails at the next and the scan stays linear.
+ * Whether an error is worth a second call: only one about the user's rules. A refused objective, value or record is
+ * dropped: on a slow model that call cost as much as the first, and mostly repeated the mistake.
  */
-function ownWords(text: string): string {
-  return text
-    .replace(/```[\s\S]*?(?:```|$)/g, " ")
-    .replace(/^[ \t]*>.*$/gm, " ")
-    .replace(/"[^"]*"|\u201c[^\u201c\u201d]*\u201d|\u201e[^\u201e\u201c\u201d]*[\u201c\u201d]|\u00ab[^\u00ab\u00bb]*\u00bb|`[^`]*`/g, (quoted) => (quoted.trim().split(/\s+/).length >= QUOTED_PASSAGE_WORDS ? " " : quoted));
-}
+export const isWorthAsking = (error: FieldError): boolean => error.fixable && /^(?:labels|corrections|lifts)\b/.test(error.path);
 
-/** One line per fixable error, path first: the whole note is what the retry prompt shows. */
+/** One line per error worth asking about, path first: the whole note is what the retry prompt shows. */
 export function retryNoteOf(errors: FieldError[], maxChars: number): string {
-  const note = errors.filter((error) => error.fixable).map((error) => `${error.path}: ${describeRejection(error.rejection)}`).join("\n");
+  const note = errors.filter(isWorthAsking).map((error) => `${error.path}: ${describeRejection(error.rejection)}`).join("\n");
   return note.length <= maxChars ? note : `${note.slice(0, Math.max(0, maxChars - 1))}…`;
 }

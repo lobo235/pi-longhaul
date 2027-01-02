@@ -15,9 +15,12 @@ import type { CallUsage, PassUsage } from "./usage.ts";
 export const REF_CHARS = 16;
 export const NOW_ITEM_CHARS = 400;
 export const NOW_ITEMS = 24;
+export const TEXT_CHARS = 4000;
+export const VALUE_ITEMS = 32;
+export const VALUE_TEXT_CHARS = 400;
 
 const Ref = Type.String({ minLength: 1, maxLength: REF_CHARS });
-const Text = Type.String({ maxLength: 4000 });
+const Text = Type.String({ maxLength: TEXT_CHARS });
 const QuoteRef = Type.Object({ messageRef: Ref, text: Text });
 /**
  * The `Now` block is the state's hottest section -- rendered into the prompt at every compaction --
@@ -35,7 +38,8 @@ export const LIST_ITEMS = 32;
 
 export const NarrativeDiffSchema = Type.Object({
   narrative: Text,
-  objective: Type.Optional(Type.Object({ messageRef: Ref, text: Text, doneWhen: Type.Optional(QuoteRef) })),
+  /** `text` only for a long message's own request; code copies a message named without one (validate.ts objectiveWords). */
+  objective: Type.Optional(Type.Object({ messageRef: Ref, text: Type.Optional(Text), doneWhen: Type.Optional(QuoteRef) })),
   corrections: Type.Array(QuoteRef, { maxItems: LIST_ITEMS }),
   /** `text` is the withdrawing words: unlike a summary's handoff, the diff hand quotes too. */
   lifts: Type.Array(Type.Object({ target: Ref, messageRef: Ref, text: Text }), { maxItems: LIST_ITEMS }),
@@ -45,7 +49,7 @@ export const NarrativeDiffSchema = Type.Object({
   /** Every user message of the span, labeled (message-labels.ts): code turns a "rule" into a correction in the user's own words. */
   labels: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   /** Values a later turn may need, each named and cited by turn; code keeps one only when it stands in that turn (named-values.ts). */
-  values: Type.Optional(Type.Array(Type.Object({ name: Type.String({ maxLength: 400 }), value: Type.String({ maxLength: 400 }), ref: Ref }), { maxItems: 32 })),
+  values: Type.Optional(Type.Array(Type.Object({ name: Type.String({ maxLength: VALUE_TEXT_CHARS }), value: Type.String({ maxLength: VALUE_TEXT_CHARS }), ref: Ref }), { maxItems: VALUE_ITEMS })),
   /** Switchover only: ordinals of offered earlier messages that were one-offs, not standing rules. */
   oneOffs: Type.Optional(Type.Array(Ref, { maxItems: 64 })),
 });
@@ -81,6 +85,8 @@ export interface CallTrace {
   maxTokens?: number;
   /** A call that asked the replacement questions (run.ts askReplacements); its verdict is the full-answer parse, which a reply to the questions fails. */
   reask?: "answered" | "unreadable";
+  /** A call that asked only for the failed rules of a kept answer (rule-fix.ts). */
+  fix?: "answered" | "unreadable";
 }
 
 /** One section of the turns mode (narrative/turns/): how it went, for the span record and the user's audit. */

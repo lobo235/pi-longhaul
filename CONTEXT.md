@@ -26,9 +26,10 @@ or by code when it observes a decision being made (**Operator answer**).
 _Avoid_: choice, conclusion, agreement
 
 **Dead end**:
-An approach that was tried and dropped, in one sentence, with the evidence it rests on: what was tried and what made
-it fail. Kept so a later attempt does not repeat it.
-_Avoid_: failure, mistake
+An approach that was tried and dropped for another, with the evidence it rests on: what was tried, what made it fail,
+and what is done instead. Kept so a later attempt does not repeat it. A slip fixed on the spot (a failed edit, a typo,
+a busy port) is not one: the approach still stands.
+_Avoid_: failure, mistake, error
 
 **Operator answer**:
 The operator's choice at a fork the session put to them through `ask_user_question`: the option they picked, or the
@@ -50,6 +51,12 @@ it, and close the span.
 The model's whole contribution to a pass: the corrections and lifts it found, decisions, dead ends, a
 narrative line and Now, as a small JSON answer that code verifies before accepting any of it.
 _Avoid_: summary
+
+**Prepared answer**:
+The summarizer's answer for the coming **Pass**, asked for in the background shortly before the context is full. Only the
+model's words are prepared: the **Pass** itself still runs whole at the compaction, over the session as it is then. One
+that no longer fits (another model, another branch, a compaction with instructions) is dropped.
+_Avoid_: cached summary, async compaction, precomputed state
 
 **Compaction line**:
 The line Longhaul shows in pi's transcript under each compaction it ran, or fell back from: how long the

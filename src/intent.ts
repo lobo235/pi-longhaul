@@ -310,6 +310,9 @@ function evidenceChecker(evidence: EvidenceRefs, byOrdinal: ReadonlyMap<string, 
   };
 }
 
+/** `text` without the cut marker the renderer appends (render.ts quoteText); `recall` is the tool's name before the rename, kept for older summaries. */
+export const withoutCutMarker = (text: string): string => text.replace(/… \((?:longhaul_)?recall message u\d+\)$/, "");
+
 /**
  * How quotes are checked against the user's messages: resolve finds the message that holds a proposed quote, holds
  * re-checks a stored one. Each message's quotable text is normalised once, on first use.
@@ -355,8 +358,7 @@ function quoteChecks(messages: IndexedUserMessage[], byOrdinal: ReadonlyMap<stri
   const holds = (quote: Quote): boolean => {
     const message = byId.get(quote.messageId);
     if (!message) return false;
-    // The cut marker the renderer appends; `recall` is the tool's name before the rename, kept for older summaries.
-    const text = normalizeWs(quote.text.replace(/… \((?:longhaul_)?recall message u\d+\)$/, ""));
+    const text = normalizeWs(withoutCutMarker(quote.text));
     return text.length > 0 && holdsWords(message, text);
   };
 

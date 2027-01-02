@@ -110,3 +110,18 @@ test("isContextOverflowMessage recognises common servers' overflow errors and no
     assert.equal(isContextOverflowMessage(msg), false, String(msg));
   }
 });
+
+test("fitFirstChunk: what was said stays whole; a long result keeps its start and its end, a long argument mostly its start", () => {
+  const said = "s".repeat(5_000);
+  const { conversation, capped } = fitFirstChunk({ messages: [user(said), assistant(said, { content: "a".repeat(5_000) }), toolResult(`first line ${"r".repeat(5_000)} 3 tests failed`)], fixedChars: 0, outputBudget: 0, contextWindow: 131072 })!;
+  assert.equal(capped, false);
+  assert.equal(conversation.split(said).length, 3, "user and assistant text whole");
+  assert.ok(conversation.includes("first line ") && conversation.endsWith("3 tests failed"));
+  assert.ok(conversation.length < 2 * said.length + 1_800, `${conversation.length} characters`);
+});
+
+test("fitFirstChunk: a list argument is cut too, not only a plain string", () => {
+  const edits = Array.from({ length: 20 }, () => ({ oldText: "o".repeat(300), newText: "n".repeat(300) }));
+  const { conversation } = fitFirstChunk({ messages: [assistant("Editing.", { path: "a.ts", edits })], fixedChars: 0, outputBudget: 0, contextWindow: 131072 })!;
+  assert.ok(conversation.includes('path="a.ts"') && conversation.length < 1_000, `${conversation.length} characters`);
+});

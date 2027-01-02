@@ -5,6 +5,7 @@
  */
 import { RECALL_TOOL } from "./tool-names.ts";
 import type { CommandRecord, ErrorRecord, WorkspaceSnapshot } from "./ledger/handoff.ts";
+import { oneLine } from "./one-line.ts";
 import { normalizeCommand } from "./ledger/handoff-commands.ts";
 import { isDirty, type Claim } from "./world.ts";
 
@@ -43,7 +44,7 @@ export function renderDoneGate(gate: DoneGate): string {
   const commit = gate.commit ? ` @ ${gate.commit}` : "";
   const clean = gate.clean === undefined ? "unknown" : gate.clean ? "yes" : "no";
   const verdict = gate.met ? "met" : `not met (${gate.reason})`;
-  return `Done gate: \`${gate.command}\` last exit ${gate.exitCode ?? "-"}${commit}, clean tree: ${clean}, ${verdict}`;
+  return `Done gate: \`${shownCommand(gate.command, gate.commandRef)}\` last exit ${gate.exitCode ?? "-"}${commit}, clean tree: ${clean}, ${verdict}`;
 }
 
 export function openErrors(errors: ErrorRecord[], cap: number): ErrorRecord[] {
@@ -84,12 +85,20 @@ export function ageLabel(ranAt: string | undefined, asOf: string | undefined): s
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/** How much of a command World shows: one real line carried a whole commit message, 1,000 of the section's 1,200 characters. */
+export const WORLD_COMMAND_CHARS = 160;
+
+function shownCommand(command: string, id: string): string {
+  const text = oneLine(command);
+  return text.length <= WORLD_COMMAND_CHARS ? text : `${text.slice(0, WORLD_COMMAND_CHARS)}… (${id})`;
+}
+
 /** One line per claim kind: the newest claim of that kind, with its age as of the compaction. */
 function claimLines(claims: Claim[], commands: CommandRecord[], asOf: string | undefined): string[] {
   const byKind = new Map<Claim["kind"], Claim>();
   for (const claim of claims) byKind.set(claim.kind, claim);
   return [...byKind.entries()].map(([kind, claim]) => {
-    const text = commands.find((record) => record.id === claim.commandRef)?.command ?? claim.commandRef;
+    const text = shownCommand(commands.find((record) => record.id === claim.commandRef)?.command ?? claim.commandRef, claim.commandRef);
     const age = ageLabel(claim.ranAt, asOf);
     return `last ${kind}: \`${text}\` exit ${claim.exitCode ?? "-"}${claim.commit ? ` @ ${claim.commit}` : ""}${age ? `, ran ${age} before compaction` : ""}, tree changed since: ${claim.stale ? "yes" : "no"}`;
   });
@@ -98,7 +107,7 @@ function claimLines(claims: Claim[], commands: CommandRecord[], asOf: string | u
 function errorLine(record: ErrorRecord, commands: CommandRecord[]): string {
   const firstLine = record.signature.split("\n")[0].replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 120);
   const source = commands.find((candidate) => candidate.command === record.sourceCommand);
-  const runs = source ? `; ${source.command} ran ${source.runs}×` : "";
+  const runs = source ? `; ${shownCommand(source.command, source.id)} ran ${source.runs}×` : "";
   return `${record.id} ${firstLine} (last seen span ${record.lastSeenPass}${runs})`;
 }
 
