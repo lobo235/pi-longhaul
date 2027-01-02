@@ -143,3 +143,32 @@ test("recall tool what=message: an ordinal past the end says what exists, words 
   assert.match(cut, /^x{3000,}… \(cut: 6000 characters\)$/);
   assert.ok(cut.length <= 4000);
 });
+
+test("recall tool: what a span record may hold, hostile or malformed, never throws, leaks or answers for another command (table; security.md T1, T3)", async () => {
+  const { pi, tools } = fakePi();
+  registerRecallTool(pi, { readConfig: () => undefined });
+  const tool = tools.find((candidate) => candidate.name === "longhaul_recall")!;
+  const prefix = `cd /srv/app && ${"echo step; ".repeat(40)}`.slice(0, 300);
+  const login = "vault login hvs.CAESIabcdefgh1234567";
+  const entries = chain([
+    userEntry("m1", "go"),
+    assistantEntry("a1", "ran", [{ name: "bash", arguments: { command: `${prefix} ./longer` } }]),
+    toolResultEntry("t1", "a1-t0", "bash", "right output"),
+    assistantEntry("a2", "ran", [{ name: "bash", arguments: { command: prefix } }]),
+    toolResultEntry("t2", "a2-t0", "bash", "other output"),
+    assistantEntry("a3", "ran", [{ name: "bash", arguments: { command: login } }]),
+    toolResultEntry("t3", "a3-t0", "bash", "logged in"),
+  ]);
+  const at = (id: string) => new Date((entries.find((entry) => entry.id === id) as { message: { timestamp: number } }).message.timestamp).toISOString();
+  const commands = [null, 7, { ...command, id: "C8", command: 5 }, { ...command, id: "C9\n\u001b[31m", command: "ls" }, { ...command, id: "C1", command: prefix, lastRanAt: at("t1") }, { ...command, id: "C2", command: "", lastRanAt: at("t1") }, { ...command, id: "C3", command: "c", lastRanAt: at("t1") }, { ...command, id: "C4", command: login, lastRanAt: at("t3") }];
+  const errors = [null, { id: "E1", signature: "x", sourceCommand: 5, resolved: false, lastSeenPass: 1 }];
+  const branchOf = chain([...entries, compactionEntry("c1", { compactor: "state", state: {}, caps: {}, ledger: { commands: [], errors: [] }, narrative: {}, readFiles: [], modifiedFiles: [] }), customEntry("s1", SPAN_ENTRY_TYPE, { v: 1, span: 1, compactionEntryId: "c1", events: [], ledger: { commands, errors } })]);
+  const { ctx } = fakeCtx({ branch: branchOf });
+  const cases: Array<[string, RegExp]> = [["C1", /\nright output$/], ["C2", /^C2 has no output/], ["C3", /^C3 has no output/], ["C8", /^There is no command C8/], ["E1", /^There is no error E1/], ["C4", /^Output of C4 `vault login <redacted>`/]];
+  for (const [query, expected] of cases) {
+    const text = (await exec(tool, { what: "output", query }, ctx)).content[0].text;
+    assert.match(text, expected, query);
+    assert.ok(!text.includes("hvs."), query);
+  }
+  assert.doesNotMatch((await exec(tool, { what: "commands" }, ctx)).content[0].text, /\u001b|C8|C9|hvs\./);
+});

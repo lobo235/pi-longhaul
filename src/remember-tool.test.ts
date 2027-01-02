@@ -107,7 +107,7 @@ test("remember tool: a decision or dead end keeps its text when its evidence nam
   const branch = chain([userEntry("m1", "Build the state compactor and keep it small"), assistantEntry("a1", "ran", [{ name: "bash", arguments: { command: "npm test" } }]), toolResultEntry("t1", "a1-t0", "bash", "ok"), userEntry("m2", "now measure it")]);
   const cases: Array<[string, string | undefined, boolean]> = [
     ["C1", "C1", false], ["C-last", "last command", false], ["E-latest", "last error", false], ["last message", "u2", false],
-    ["C77, C1", "C1", false], ["C77", undefined, true], ["the C1 chip datasheet says so", undefined, true], ["", undefined, false],
+    ["C77, C1 and u1", "C1", false], ["C99: not like C1", undefined, true], ["C77", undefined, true], ["the C1 chip datasheet says so", undefined, true], ["", undefined, false],
   ];
   for (const kind of ["decision", "dead-end"]) for (const [evidence, stored, dropped] of cases) {
     const { pi, tools, entries } = fakePi();

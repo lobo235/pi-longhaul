@@ -72,15 +72,21 @@ function runsOf(branch: SessionEntry[]): Run[] {
 }
 
 const sameCommand = (run: Run, command: string) => run.command !== undefined && normalizeCommand(redactCommand(run.command)) === normalizeCommand(command);
+/** The shortest text a span record can cut a command to (config.ts commandChars): anything shorter was never cut. */
+const MIN_CUT_CHARS = 40;
 /**
- * The run behind a record whose text was cut: by the ledger's budget ("...", handoff.ts) or by the span record (bare,
- * cold.ts). Commands can share a long beginning, so the recorded run time must match too; without one there is no answer.
+ * The run behind a command record: the newest with its text and its recorded run time. A record's text may be cut, by
+ * the ledger's budget ("...", handoff.ts) or by the span record (bare, cold.ts), and commands can share a long
+ * beginning, so a cut one needs the time and a single match. Only a record without a time goes by its text alone.
  */
-const cutRun = (runs: Run[], record: CommandRecord): Run | undefined => {
+function runOf(runs: Run[], record: CommandRecord): Run | undefined {
+  if (record.lastRanAt === undefined) return runs.filter((run) => recallable(run) && sameCommand(run, record.command)).at(-1);
+  const then = runs.filter((run) => run.at === record.lastRanAt && run.command !== undefined);
+  const whole = then.filter((run) => recallable(run) && sameCommand(run, record.command)).at(-1);
   const kept = normalizeCommand(record.truncated ? record.command.replace(/\.\.\.$/, "") : record.command);
-  const matches = record.lastRanAt === undefined ? [] : runs.filter((run) => run.at === record.lastRanAt && run.command !== undefined && normalizeCommand(run.command).startsWith(kept));
-  return matches.length === 1 && recallable(matches[0]) ? matches[0] : undefined;
-};
+  const cut = whole || kept.length < MIN_CUT_CHARS ? [] : then.filter((run) => normalizeCommand(run.command!).startsWith(kept));
+  return whole ?? (cut.length === 1 && recallable(cut[0]) ? cut[0] : undefined);
+}
 /** A run whose command carried a secret is never an answer, whichever id led to it (security.md T3). */
 const recallable = (run: Run) => run.command === undefined || (run.command !== REDACTED_COMMAND && !containsSecret(run.command));
 
@@ -137,7 +143,7 @@ function page(ref: string, command: string | undefined, output: string, offset: 
 
 function commandOutput(runs: Run[], record: CommandRecord, offset: number): OutputRecall {
   if (record.command === REDACTED_COMMAND) return { kind: "refused", reason: `${record.id}'s command carried a secret, so the ledger keeps neither its text nor its output.` };
-  const run = [...runs].reverse().find((candidate) => recallable(candidate) && sameCommand(candidate, record.command)) ?? cutRun(runs, record);
+  const run = runOf(runs, record);
   return run ? page(record.id, record.command, run.output, offset) : { kind: "refused", reason: `${record.id} has no output on this branch (it ran on another branch, or its result was never recorded).` };
 }
 

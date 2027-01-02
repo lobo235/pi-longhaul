@@ -3,7 +3,7 @@
  * formats them. Text is the session's own transcript content, sanitised to one line. Retired and
  * lifted items stay reachable: the projection retires, the log never deletes.
  */
-import type { CommandRecord, ErrorRecord } from "../ledger/handoff.ts";
+import { isCommandRecord, isErrorRecord, type CommandRecord, type ErrorRecord } from "../ledger/handoff.ts";
 import type { Caps, StateEvent, StateLog } from "./events.ts";
 import { orderedFiles } from "../files-render.ts";
 import { oneLine } from "../one-line.ts";
@@ -50,6 +50,8 @@ export const RECALL_DEFAULT_LIMIT = 20;
 /** How many of the closest hits answer a query that nothing matches whole. */
 export const PARTIAL_HITS = 5;
 const MESSAGE_EXCERPT_CHARS = 300;
+/** Words of a query that count: each is looked for in every hit. */
+const MAX_WORDS = 32;
 
 
 /** One projection per recall call, however many kinds it lists (`all`). */
@@ -86,14 +88,14 @@ type Ledgers = Pick<RecallDeps, "log" | "ledger">;
 /** Every ledger record ever seen: span records' slices first, then the live ledger, deduplicated by id (latest wins). */
 export function allCommands(deps: Ledgers): Array<CommandRecord & { span: number }> {
   const byId = new Map<string, CommandRecord & { span: number }>();
-  for (const span of deps.log.spans) for (const record of span.record?.ledger.commands ?? []) byId.set(record.id, { ...record, span: span.span });
+  for (const span of deps.log.spans) for (const record of (span.record?.ledger.commands ?? []).filter(isCommandRecord)) byId.set(record.id, { ...record, span: span.span });
   for (const record of deps.ledger.commands) byId.set(record.id, { ...record, span: byId.get(record.id)?.span ?? deps.log.openSpan });
   return [...byId.values()];
 }
 
 export function allErrors(deps: Ledgers): Array<ErrorRecord & { span: number }> {
   const byId = new Map<string, ErrorRecord & { span: number }>();
-  for (const span of deps.log.spans) for (const record of span.record?.ledger.errors ?? []) byId.set(record.id, { ...record, span: span.span });
+  for (const span of deps.log.spans) for (const record of (span.record?.ledger.errors ?? []).filter(isErrorRecord)) byId.set(record.id, { ...record, span: span.span });
   for (const record of deps.ledger.errors) byId.set(record.id, { ...record, span: byId.get(record.id)?.span ?? deps.log.openSpan });
   return [...byId.values()];
 }
@@ -118,8 +120,8 @@ function spanHits(deps: RecallDeps, span: number): RecallHit[] {
   const events = deps.log.events.filter((event) => event.span === span);
   const head = spanHead(events.find((event): event is SpanClose => event.kind === "span.close"), span);
   const record = deps.log.spans.find((summary) => summary.span === span)?.record;
-  const commands = (record ? record.ledger.commands.map((c) => ({ ...c, span })) : allCommands(deps).filter((c) => c.span === span)).map(commandHit);
-  const errors = (record ? record.ledger.errors.map((e) => ({ ...e, span })) : allErrors(deps).filter((e) => e.span === span)).map(errorHit);
+  const commands = (record ? record.ledger.commands.filter(isCommandRecord).map((c) => ({ ...c, span })) : allCommands(deps).filter((c) => c.span === span)).map(commandHit);
+  const errors = (record ? record.ledger.errors.filter(isErrorRecord).map((e) => ({ ...e, span })) : allErrors(deps).filter((e) => e.span === span)).map(errorHit);
   const lifted = liftedKeys(deps);
   return [head, ...commands, ...errors, ...itemHits(events, "corrections", lifted), ...itemHits(events, "decisions", lifted), ...itemHits(events, "dead-ends", lifted)];
 }
@@ -154,7 +156,7 @@ function search(hits: RecallHit[], query: string): { hits: RecallHit[]; partial?
   const texts = hits.map((hit) => hit.text.toLowerCase());
   const holding = (wanted: string[]) => hits.filter((_, index) => wanted.every((word) => texts[index].includes(word)));
   const exact = holding([phrase]);
-  const words = [...new Set(phrase.split(/\s+/))];
+  const words = [...new Set(phrase.split(/\s+/))].slice(0, MAX_WORDS);
   if (exact.length > 0 || words.length < 2) return { hits: exact };
   const all = holding(words);
   if (all.length > 0) return { hits: all };

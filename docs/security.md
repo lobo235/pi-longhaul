@@ -353,9 +353,10 @@ the session (a web page, a README, another agent's message) could try to plant a
   provider that reuses tool-call ids (pi turns a missing one into `""`) cannot hand one call's result to another.
   Redacted calls share one text, so none of them closes another's error. A tool call nested deeper than the engine
   can serialize is recorded as `<redacted>` rather than throwing.
-- `longhaul_recall what=output` answers for every id recall lists, the span records' included; their commands are
-  redacted again when read back. A record whose text was cut is answered only by the one run with its recorded time
-  and beginning, so a command that merely starts alike is never given for it.
+- `longhaul_recall what=output` looks up every id recall lists, the span records' included; malformed records are
+  skipped, and a command is redacted again when read back and shown. It answers with the run that has the record's text
+  and time. For a text that was cut, that is the only run of that time with the same beginning, or none. It refuses a
+  redacted command, and an error whose recorded line was cut or redacted.
 - `longhaul_recall what=output` replaces each credential line with a marker, by the same filter Learned values
   use: command-style secrets, credential-named keys in aligned tables (`token    hvs.x`), the lines under a YAML
   or JSON credential key, bare JWTs and Vault tokens. Each line is judged whole, on the full output, so no page

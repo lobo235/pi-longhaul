@@ -157,7 +157,8 @@ function evidenceFor(value: string | undefined, index: MessageIndex): { evidence
   const given = value?.trim();
   if (!given) return { dropped: "" };
   const named = given.toLowerCase() === "last message" ? index.messages.at(-1)?.ordinal : LOOSE_REFS[given.toLowerCase()] ?? refOf(given);
-  const listed = REF_HEAD.test(given) ? given.match(/\b[CEuq]\d+\b/g) ?? [] : [];
+  const parts = given.split(/[\s,;/+&]+/).filter((part) => part !== "" && part !== "and");
+  const listed = parts.every((part) => /^[CEuq]\d+$/.test(part)) ? parts : []; // a list only: an id in prose may be a contrast
   const evidence = [named, ...listed].find((ref) => ref !== undefined && index.hasEvidence(ref));
   return evidence === undefined ? { dropped: `\nkept without evidence: "${oneLine(given).slice(0, 60)}" is not a command, error or message ref here (C<n>, E<n>, u<n>, "last command", "last error"). Do not retry.` } : { evidence, dropped: "" };
 }

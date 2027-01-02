@@ -127,14 +127,15 @@ function latestCompactionEntry(branchEntries: SessionEntry[]): SessionEntry | un
   return undefined;
 }
 
-function isCommandRecord(value: unknown): value is CommandRecord {
+/** A record read back from the transcript, which may hold anything: what is rendered or matched raw is checked here (security.md T1). */
+export function isCommandRecord(value: unknown): value is CommandRecord {
   const record = value as Partial<CommandRecord> | null;
-  return typeof record === "object" && record !== null && typeof record.id === "string" && typeof record.command === "string" && typeof record.runs === "number" && typeof record.lastSeenPass === "number";
+  return typeof record === "object" && record !== null && typeof record.id === "string" && /^C\d+$/.test(record.id) && typeof record.command === "string" && (record.lastExitCode == null || typeof record.lastExitCode === "number") && typeof record.runs === "number" && typeof record.lastSeenPass === "number";
 }
 
-function isErrorRecord(value: unknown): value is ErrorRecord {
+export function isErrorRecord(value: unknown): value is ErrorRecord {
   const record = value as Partial<ErrorRecord> | null;
-  return typeof record === "object" && record !== null && typeof record.id === "string" && typeof record.signature === "string" && typeof record.lastSeenPass === "number";
+  return typeof record === "object" && record !== null && typeof record.id === "string" && /^E\d+$/.test(record.id) && typeof record.signature === "string" && (record.sourceCommand == null || typeof record.sourceCommand === "string") && typeof record.lastSeenPass === "number";
 }
 
 /**
