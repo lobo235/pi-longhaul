@@ -11,6 +11,8 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-wor
 import { Type } from "typebox";
 
 import { readConfigFile, resolveStateConfig, type ReadFileFn, type StateConfig } from "./config.ts";
+import type { MessageIndex } from "./intent.ts";
+import { oneLine } from "./one-line.ts";
 import { CREDENTIAL_RULE, scrubCredentials } from "./credential-scrub.ts";
 import { spanCredentials } from "./span-credentials.ts";
 import { askKept, asksForLesson, LESSON_CHANNEL, LESSON_ENTRY_TYPE, LESSON_TEXT_CHANNEL, lessonBodyOf, repeatOf, sentAsRule, sentFrom, lessonsWritten, lessonWriteOf, marksLesson, otherRepository, whereOf, type LessonEvent, type LessonRequest, type LessonTextQuery } from "./lessons.ts";
@@ -114,12 +116,13 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
       if (lessonCall && kept?.kept !== false && !capped) return rememberLesson(pi, deps, params as RememberParams & LessonRequest, ctx, config, signal, kept === undefined, credentialCache);
       if (lessonCall && (params.kind === "obsolete" || params.kind === "lift")) return capped ? refused(`${capped}; do not retry.`, "lesson-cap") : refused(`${notKeptWhy}; no Lesson change is sent from here.`, "lesson-not-kept");
       const notSentWhy = capped ?? notKeptWhy;
-      const mapped = proposalOf(params as RememberParams);
-      if ("error" in mapped) return { content: [{ type: "text", text: `not remembered: ${mapped.error}` }], details: { ok: false, remaining: undefined, rejection: { code: "schema", detail: mapped.error } } };
       const branch = ctx.sessionManager.getBranch();
+      const context = buildToolContext(branch);
+      const cited = evidenceFor(raw.evidence, context.index);
+      const mapped = proposalOf({ ...(params as RememberParams), evidence: cited.evidence });
+      if ("error" in mapped) return { content: [{ type: "text", text: `not remembered: ${mapped.error}` }], details: { ok: false, remaining: undefined, rejection: { code: "schema", detail: mapped.error } } };
       const refusal = credentialRefusal(mapped.proposal, branch);
       if (refusal) return { content: [{ type: "text", text: `not remembered: ${refusal}` }], details: { ok: false, remaining: undefined, rejection: { code: "credential", detail: refusal } } };
-      const context = buildToolContext(branch);
       const outcome = commitRemember(mapped.proposal, {
         log: context.log, resolver: context.index, caps: config.caps, nearDuplicateThreshold: config.nearDuplicateThreshold, rememberCap: config.rememberPerSpan,
         now: () => deps.now().toISOString(), appendEntry: (customType: string, data: PersistedEvent) => pi.appendEntry(customType, data),
@@ -132,7 +135,7 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
       const sessionOnly = config.lessons.enabled && kept?.kept !== false && outcome.ok && params.kind === "correction" && !marksLesson(params as LessonRequest) ? "\nKept for this session only. If this rule binds later sessions on this project too, send it again with `lesson: true`." : "";
       const lifted = config.lessons.enabled && outcome.ok && params.kind === "lift" ? liftTarget(project(context.log, config.caps).corrections, params.target!.trim()) : undefined;
       const stillShown = lifted && sentAsRule(branch, lifted.quote) ? `\n${lifted.id} also went out as a project Lesson this session: this lift withdraws it here only, and later sessions are still shown it. Tell the user; in a later session lift it by its L<n> from the Memory brief.` : "";
-      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${declined}${sessionOnly}${stillShown}`;
+      const text = `${mapped.note ? `${mapped.note}\n` : ""}${formatRemember(outcome)}${outcome.ok && !QUOTED.has(params.kind) ? cited.dropped : ""}${declined}${sessionOnly}${stillShown}`;
       return { content: [{ type: "text", text }], details: outcome.ok ? { ok: true, remaining: outcome.remaining, event: outcome.event } : { ok: false, remaining: outcome.remaining, rejection: outcome.rejection } };
     },
   });
@@ -141,6 +144,23 @@ export function registerRememberTool(pi: ExtensionAPI, deps: RememberDeps = { re
 // The model often explains an id in the same field ("E1: open testdata/…", 2026-12-10): the id is what it cites.
 const REF_HEAD = /^(C\d+|E\d+|u\d+|q\d+|last command|last error)\b/;
 const refOf = (value: string | undefined) => value?.trim().match(REF_HEAD)?.[1] ?? value;
+
+/** The literals as models also write them. */
+const LOOSE_REFS: Record<string, string | undefined> = { "c-last": "last command", "c-latest": "last command", "e-last": "last error", "e-latest": "last error" };
+
+/**
+ * What a decision or dead end cites, from what the model wrote: an id, a list (the first that exists), or a loose form
+ * of the literals. Anything else is dropped and said so: the note is worth more than its pointer, and it was always
+ * accepted with none. A Lesson keeps the strict check (lesson-gotcha.ts): later sessions act on its evidence.
+ */
+function evidenceFor(value: string | undefined, index: MessageIndex): { evidence?: string; dropped: string } {
+  const given = value?.trim();
+  if (!given) return { dropped: "" };
+  const named = given.toLowerCase() === "last message" ? index.messages.at(-1)?.ordinal : LOOSE_REFS[given.toLowerCase()] ?? refOf(given);
+  const listed = REF_HEAD.test(given) ? given.match(/\b[CEuq]\d+\b/g) ?? [] : [];
+  const evidence = [named, ...listed].find((ref) => ref !== undefined && index.hasEvidence(ref));
+  return evidence === undefined ? { dropped: `\nkept without evidence: "${oneLine(given).slice(0, 60)}" is not a command, error or message ref here (C<n>, E<n>, u<n>, "last command", "last error"). Do not retry.` } : { evidence, dropped: "" };
+}
 
 type ToolAnswer = { content: Array<{ type: "text"; text: string }>; details: Record<string, unknown> };
 const refused = (detail: string, code: string): ToolAnswer => ({ content: [{ type: "text", text: `not remembered: ${detail}` }], details: { ok: false, remaining: undefined, rejection: { code, detail } } });

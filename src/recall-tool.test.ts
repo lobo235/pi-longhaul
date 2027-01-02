@@ -95,3 +95,51 @@ test("recall tool what=output: the raw output behind a ledger id, from before th
   const missingQuery = await exec(tool, { what: "output" }, ctx);
   assert.match(missingQuery.content[0].text, /command or error id/);
 });
+
+const long = (tail: string) => `cd /srv/app && ${"echo step; ".repeat(40)}${tail}`;
+
+/** Two long commands alike in their first 300 characters, kept cut by an earlier compaction's span record and no longer carried. */
+function retiredBranch(ranBy?: string) {
+  const cut: Record<string, unknown> = { ...command, command: long("").slice(0, 300) };
+  const entries = chain([
+    userEntry("m1", "Build it, then measure the gear ratio twice"),
+    assistantEntry("a1", "ran", [{ name: "bash", arguments: { command: long("./first") } }]),
+    toolResultEntry("t1", "a1-t0", "bash", "first output"),
+    assistantEntry("a2", "ran", [{ name: "bash", arguments: { command: long("./second") } }]),
+    toolResultEntry("t2", "a2-t0", "bash", "second output"),
+    compactionEntry("c1", { compactor: "state", state: {}, caps: {}, ledger: { commands: [], errors: [] }, narrative: {}, readFiles: [], modifiedFiles: [] }),
+    customEntry("s1", SPAN_ENTRY_TYPE, { v: 1, span: 1, compactionEntryId: "c1", events: [], ledger: { commands: [cut, { ...command, id: "C2" }], errors: [] } }),
+    userEntry("m2", "x".repeat(6000)),
+  ]);
+  const ran = entries.find((entry) => entry.id === ranBy) as { message: { timestamp: number } } | undefined;
+  if (ran) cut.lastRanAt = new Date(ran.message.timestamp).toISOString();
+  return entries;
+}
+
+test("recall tool what=output: a command only an earlier span record still lists, its text cut there, gives the run it recorded and never a look-alike's", async () => {
+  const { pi, tools } = fakePi();
+  registerRecallTool(pi, { readConfig: () => undefined });
+  const tool = tools.find((candidate) => candidate.name === "longhaul_recall")!;
+  for (const [id, output] of [["t1", "first output"], ["t2", "second output"]]) {
+    const found = await exec(tool, { what: "output", query: "C1" }, fakeCtx({ branch: retiredBranch(id) }).ctx);
+    assert.match(found.content[0].text, new RegExp(`^Output of C1 [^]*\n${output}$`), id);
+  }
+  const unknown = await exec(tool, { what: "output", query: "C1" }, fakeCtx({ branch: retiredBranch() }).ctx);
+  assert.match(unknown.content[0].text, /^C1 has no output/, "without a run time two commands could be meant");
+  const secret = retiredBranch().map((entry) => (entry.id === "s1" ? { ...entry, data: { ...(entry as { data: object }).data, ledger: { commands: [{ ...command, command: "export API_TOKEN=abc123secretvalue && ./deploy" }], errors: [] } } } : entry));
+  const refused = await exec(tool, { what: "output", query: "C1" }, fakeCtx({ branch: secret as never }).ctx);
+  assert.match(refused.content[0].text, /carried a secret/, "a span record is read back redacted (security.md T3)");
+  assert.doesNotMatch(refused.content[0].text, /abc123/);
+});
+
+test("recall tool what=message: an ordinal past the end says what exists, words find the message, and a long one is cut, not withheld", async () => {
+  const { pi, tools } = fakePi();
+  registerRecallTool(pi, { readConfig: () => undefined });
+  const tool = tools.find((candidate) => candidate.name === "longhaul_recall")!;
+  const { ctx } = fakeCtx({ branch: retiredBranch() });
+  assert.match((await exec(tool, { what: "message", query: "u99" }, ctx)).content[0].text, /there is no u99; the newest is u2/);
+  assert.match((await exec(tool, { what: "message", query: "gear twice" }, ctx)).content[0].text, /^u1 Build it/);
+  const cut = (await exec(tool, { what: "message", query: "u2" }, ctx)).content[0].text;
+  assert.match(cut, /^x{3000,}… \(cut: 6000 characters\)$/);
+  assert.ok(cut.length <= 4000);
+});

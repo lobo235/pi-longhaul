@@ -216,11 +216,13 @@ Longhaul registers two tools in every session.
 | `dead-end` | `text` (+ `evidence`) | an approach abandoned, and why |
 | `done-when` | `quote` | your acceptance criterion |
 
-A quote must be at least 12 characters of one of your messages, word for word.
+A quote must be at least 12 characters of one of your messages, word for word. A decision or dead end whose `evidence`
+names nothing in the session is kept without it, and the agent is told; a Lesson's evidence must check out.
 
 **`longhaul_recall`** answers from this session's own record: a span (`span 3`), commands, errors, decisions,
 dead ends, corrections, one of your messages (`u12`), the files list, or the exact output of a command or
-error (`output C12`, paged). Credential-shaped lines in output are replaced by a marker.
+error (`output C12`, paged). A search looks for the whole phrase, then for every word in any order, then shows up to five
+hits that hold some of the words, marked as partial. Credential-shaped lines in output are replaced by a marker.
 
 The two tools add about 4,200 characters to every request (their schemas and their prompt guidelines), roughly
 1,100 tokens depending on the tokenizer.

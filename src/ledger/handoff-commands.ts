@@ -124,7 +124,7 @@ function absorbRun(record: CommandRecord, run: ObservedRun, pass: number): void 
 
 /** The widest epoch-ms a Date can hold; toISOString throws beyond it, and a transcript may carry anything (security.md T1). */
 const MAX_DATE_MS = 8.64e15;
-const isoOf = (at: number | undefined): string | undefined => (at === undefined || !(Math.abs(at) <= MAX_DATE_MS) ? undefined : new Date(at).toISOString());
+export const isoOf = (at: number | undefined): string | undefined => (at === undefined || !(Math.abs(at) <= MAX_DATE_MS) ? undefined : new Date(at).toISOString());
 
 /**
  * The carried records plus this pass's runs: a run of a known command (same normalized text) bumps

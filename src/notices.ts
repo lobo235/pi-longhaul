@@ -18,12 +18,12 @@ export function foreignCompactionNotice(details: unknown, fromExtension: boolean
   return `longhaul: Longhaul did not make this compaction; ${maker} did. If another compactor is installed, pi runs both on every compaction (each pays for a model call) and keeps the last answer: disable one of them.`;
 }
 
-/** The smallest context window Longhaul supports: its rendered state alone runs to ~3.4k tokens. */
+/** The smallest context window Longhaul supports: its rendered state alone runs to ~3.4k tokens there, ~7k on a large one. */
 export const MIN_CONTEXT_WINDOW = 32_768;
 
 /**
  * The session model's window is below the supported minimum. pi's own compaction defaults (reserve 16,384, keep
- * 20,000) already assume more than that, and the rendered state's caps do not scale down.
+ * 20,000) already assume more than that, and the rendered state's limit does not shrink further below it.
  */
 export function smallWindowNotice(model: { provider: string; id: string; contextWindow?: number } | undefined): string | undefined {
   const window = model?.contextWindow;

@@ -40,6 +40,8 @@ export function formatRecall(hits: RecallHit[], total: number, format: "brief" |
     kept.push(line);
     used += line.length + 1;
   }
+  // One hit longer than the cap (a pasted brief): cut, never withheld.
+  if (kept.length === 0) kept.push(`${lines[0].slice(0, cap - 80)}… (cut: ${lines[0].length} characters)`);
   const more = total - kept.length;
   return more > 0 ? `${kept.join("\n")}\n… ${more} more (narrow the query)` : kept.join("\n");
 }

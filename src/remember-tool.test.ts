@@ -102,3 +102,20 @@ test("remember tool: a credential read in the window a compaction kept is refuse
   assert.match(result.content[0].text, /^not remembered: .*credential's value/);
   assert.equal(entries.length, 0);
 });
+
+test("remember tool: a decision or dead end keeps its text when its evidence names nothing here, and says the pointer was dropped; loose forms resolve (table)", async () => {
+  const branch = chain([userEntry("m1", "Build the state compactor and keep it small"), assistantEntry("a1", "ran", [{ name: "bash", arguments: { command: "npm test" } }]), toolResultEntry("t1", "a1-t0", "bash", "ok"), userEntry("m2", "now measure it")]);
+  const cases: Array<[string, string | undefined, boolean]> = [
+    ["C1", "C1", false], ["C-last", "last command", false], ["E-latest", "last error", false], ["last message", "u2", false],
+    ["C77, C1", "C1", false], ["C77", undefined, true], ["the C1 chip datasheet says so", undefined, true], ["", undefined, false],
+  ];
+  for (const kind of ["decision", "dead-end"]) for (const [evidence, stored, dropped] of cases) {
+    const { pi, tools, entries } = fakePi();
+    registerRememberTool(pi, { readConfig: () => undefined, now });
+    const tool = tools.find((candidate) => candidate.name === "longhaul_remember")!;
+    const result = await exec(tool, { kind, text: "copied the ledger modules", evidence }, fakeCtx({ branch }).ctx);
+    assert.equal(result.details.ok, true, `${kind} ${evidence}`);
+    assert.equal((entries[0].data as { evidence?: string }).evidence, stored, `${kind} ${evidence}`);
+    assert.equal(/kept without evidence/.test(result.content[0].text), dropped, `${kind} ${evidence}`);
+  }
+});

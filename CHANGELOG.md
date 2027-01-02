@@ -8,6 +8,8 @@ entries and log event types. Rendered state text, prompt wording and section lay
 
 ## [Unreleased]
 
+## [v1.9.0] - 2027-01-02
+
 ### Added
 
 - `/longhaul-configure`: menus for preparing compactions in the background, the summarizer model (with the providers and
@@ -15,6 +17,20 @@ entries and log event types. Rendered state text, prompt wording and section lay
   a copy of the old file.
 - While there is no `longhaul.json`, pi shows one line about the command each time it starts in a terminal. Choosing *Keep
   the defaults* in the menu saves an empty file and ends it. Headless runs never show it.
+
+### Changed
+
+- `longhaul_recall` finds words in any order. When nothing holds them all it shows up to five of the closest hits, marked
+  as partial. `what=message` can be searched by words too, and an ordinal that does not exist names the newest one.
+- `longhaul_remember` keeps a decision or dead end whose evidence names nothing in the session, without the evidence, and
+  says so. Before, the whole note was refused. It also understands `C-last`, `E-last`, `last message` and a list of ids.
+  Rules still need the user's exact words, and a Lesson still needs evidence that checks out.
+
+### Fixed
+
+- `longhaul_recall what=output` refused ids that recall itself had listed: commands recorded before the last compaction,
+  and commands longer than 300 characters.
+- A message longer than 4,000 characters came back empty from `longhaul_recall what=message`; now it is cut.
 
 ## [v1.8.1] - 2027-01-02
 
